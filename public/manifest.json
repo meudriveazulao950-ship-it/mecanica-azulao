@@ -1,0 +1,17 @@
+{
+  "name": "Controle Mecânica — UTE Azulão 950 MW",
+  "short_name": "Mecânica Azulão",
+  "description": "Acompanhamento de atividades de montagem mecânica e caldeira HRSG #21 (Offline/Online).",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
