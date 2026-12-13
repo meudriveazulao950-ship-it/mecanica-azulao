@@ -45,14 +45,61 @@ const EQUIPES_PADRAO = [
   'Encarregado 04 — Tubulação & Válvulas',
 ];
 
+const SCHEDULE_VERSION_KEY = 'mecanica_azulao_sched_ver_v2_08jan27';
+
+function normalizeDescKey(desc) {
+  return String(desc || '')
+    .toUpperCase()
+    .replace(/\[MOD\.[^\]]+\]/g, '')
+    .replace(/[^A-Z0-9]/g, '');
+}
+
 function hydrateInitialTasks() {
   return initialTasksData.map((t) => ({
     ...t,
     equipe: '',
     obs: '',
-    atualizadoPor: 'Cronograma Caldeira (20 Semanas)',
-    atualizadoEm: '11/12/2026',
+    atualizadoPor: 'Cronograma Calibrado (Meta 08/01/27)',
+    atualizadoEm: '13/12/2026',
   }));
+}
+
+function mergeSchedulePreservingProgress(existingList) {
+  const base = hydrateInitialTasks();
+  if (!Array.isArray(existingList) || existingList.length === 0) return base;
+
+  const byDesc = new Map();
+  const byId = new Map();
+  existingList.forEach((old) => {
+    if (old?.id) byId.set(old.id, old);
+    const k = normalizeDescKey(old?.descricao);
+    if (k && !byDesc.has(k)) byDesc.set(k, old);
+  });
+
+  const matchedOldIds = new Set();
+  const merged = base.map((item) => {
+    const k = normalizeDescKey(item.descricao);
+    const prev = byDesc.get(k) || (existingList.length === base.length ? byId.get(item.id) : null);
+    if (!prev) return item;
+    matchedOldIds.add(prev.id);
+    const prevPct = Number(prev.pct) || 0;
+    const basePct = Number(item.pct) || 0;
+    const hasFieldHistory = prev.atualizadoPor && !String(prev.atualizadoPor).includes('Cronograma Caldeira');
+    return {
+      ...item,
+      pct: hasFieldHistory ? prevPct : Math.max(prevPct, basePct),
+      equipe: prev.equipe || item.equipe,
+      obs: prev.obs || item.obs,
+      atualizadoPor: hasFieldHistory ? prev.atualizadoPor : item.atualizadoPor,
+      atualizadoEm: hasFieldHistory ? prev.atualizadoEm : item.atualizadoEm,
+    };
+  });
+
+  // Preserve custom field-added tasks (TAREFA_N_XXXX)
+  const customTasks = existingList.filter(
+    (old) => old?.id && /^TAREFA_\d+_\d+$/.test(old.id) && !matchedOldIds.has(old.id)
+  );
+  return [...customTasks, ...merged];
 }
 
 export default function App() {
@@ -78,15 +125,25 @@ export default function App() {
   });
   const [novaEquipeNome, setNovaEquipeNome] = useState('');
 
-  // Lista de atividades (57 tarefas do cronograma + novas cadastradas)
+  // Lista de atividades (65 tarefas do cronograma calibrado Meta 08/01 + novas cadastradas)
   const [tasks, setTasks] = useState(() => {
     try {
       const cached = localStorage.getItem('mecanica_azulao_tasks_v1');
+      const appliedVer = localStorage.getItem(SCHEDULE_VERSION_KEY);
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          if (appliedVer !== '1') {
+            const migrated = mergeSchedulePreservingProgress(parsed);
+            localStorage.setItem('mecanica_azulao_tasks_v1', JSON.stringify(migrated));
+            localStorage.setItem(SCHEDULE_VERSION_KEY, '1');
+            return migrated;
+          }
+          return parsed;
+        }
       }
     } catch {}
+    localStorage.setItem(SCHEDULE_VERSION_KEY, '1');
     return hydrateInitialTasks();
   });
 
@@ -118,6 +175,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterModulo, setFilterModulo] = useState('TODOS');
   const [filterDisciplina, setFilterDisciplina] = useState('TODAS');
+  const [filterArea, setFilterArea] = useState('TODAS'); // TODAS | INTERNO | EXTERNO
   const [filterStatus, setFilterStatus] = useState('PENDENTES'); // TODOS | PENDENTES | ANDAMENTO | CONCLUIDOS
 
   // Modal de lançamento de avanço (%)
@@ -184,12 +242,33 @@ export default function App() {
       });
 
       setTasks((prev) => {
-        const updatedExisting = prev.map((t) =>
-          cloudMap[t.id] ? { ...t, ...cloudMap[t.id] } : t
+        const cloudByDesc = new Map();
+        Object.values(cloudMap).forEach((c) => {
+          const k = normalizeDescKey(c?.descricao);
+          if (k && !cloudByDesc.has(k)) cloudByDesc.set(k, c);
+        });
+
+        const matchedCloudIds = new Set();
+        const updatedExisting = prev.map((t) => {
+          const k = normalizeDescKey(t.descricao);
+          const c = cloudByDesc.get(k) || (Object.keys(cloudMap).length === prev.length ? cloudMap[t.id] : null);
+          if (!c) return t;
+          if (c.id) matchedCloudIds.add(c.id);
+          const hasFieldUpdate = c.atualizadoPor && !String(c.atualizadoPor).includes('Cronograma Caldeira');
+          return {
+            ...t,
+            pct: hasFieldUpdate ? (Number(c.pct) ?? t.pct) : Math.max(Number(c.pct) || 0, Number(t.pct) || 0),
+            equipe: c.equipe || t.equipe,
+            obs: c.obs || t.obs,
+            atualizadoPor: hasFieldUpdate ? c.atualizadoPor : t.atualizadoPor,
+            atualizadoEm: hasFieldUpdate ? c.atualizadoEm : t.atualizadoEm,
+          };
+        });
+
+        const brandNew = Object.values(cloudMap).filter(
+          (c) => c.id && /^TAREFA_\d+_\d+$/.test(c.id) && !matchedCloudIds.has(c.id) && !prev.some((p) => p.id === c.id)
         );
-        const existingIds = new Set(prev.map((t) => t.id));
-        const brandNew = Object.values(cloudMap).filter((c) => c.id && !existingIds.has(c.id));
-        return [...updatedExisting, ...brandNew];
+        return [...brandNew, ...updatedExisting];
       });
     });
 
@@ -295,7 +374,7 @@ export default function App() {
     return ['TODAS', ...Array.from(s).sort()];
   }, [tasks]);
 
-  // Indicadores Gerais
+  // Indicadores Gerais (separando escopo próprio Elecnor vs. Terceiros JK Isolamento)
   const kpis = useMemo(() => {
     const total = tasks.length;
     let concluidas = 0;
@@ -304,17 +383,30 @@ export default function App() {
     let somaPct = 0;
     let totalHH = 0;
     let execHH = 0;
+    let jkHH = 0;
+    let internoTotal = 0;
+    let internoConcluidas = 0;
 
     tasks.forEach((t) => {
       const p = Number(t.pct) || 0;
+      const isJK = Boolean(t.terceirizada) || t.disciplina === 'ISOLAMENTO/JK';
       somaPct += p;
       if (p >= 100) concluidas += 1;
       else if (p > 0) emAndamento += 1;
       else naoIniciadas += 1;
 
+      if (t.area === 'INTERNO' || t.meta0801) {
+        internoTotal += 1;
+        if (p >= 100) internoConcluidas += 1;
+      }
+
       const hh = Number(t.hh) || 0;
-      totalHH += hh;
-      execHH += (hh * p) / 100;
+      if (isJK) {
+        jkHH += hh;
+      } else {
+        totalHH += hh;
+        execHH += (hh * p) / 100;
+      }
     });
 
     const mediaGeral = total > 0 ? somaPct / total : 0;
@@ -328,7 +420,10 @@ export default function App() {
       mediaGeral,
       totalHH,
       execHH,
+      jkHH,
       pctPonderadoHH,
+      internoTotal,
+      internoConcluidas,
     };
   }, [tasks]);
 
@@ -355,16 +450,18 @@ export default function App() {
       const p = Number(t.pct) || 0;
       if (filterModulo !== 'TODOS' && t.modulo !== filterModulo) return false;
       if (filterDisciplina !== 'TODAS' && t.disciplina !== filterDisciplina) return false;
+      if (filterArea === 'INTERNO' && t.area !== 'INTERNO') return false;
+      if (filterArea === 'EXTERNO' && t.area === 'INTERNO') return false;
       if (filterStatus === 'PENDENTES' && p >= 100) return false;
       if (filterStatus === 'ANDAMENTO' && (p <= 0 || p >= 100)) return false;
       if (filterStatus === 'CONCLUIDOS' && p < 100) return false;
       if (q) {
-        const hay = `${t.tarefa} ${t.descricao} ${t.modulo} ${t.disciplina}`.toLowerCase();
+        const hay = `${t.tarefa} ${t.descricao} ${t.modulo} ${t.disciplina} ${t.area || ''} ${t.regime || ''} ${t.empresaExecutora || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [tasks, searchQuery, filterModulo, filterDisciplina, filterStatus]);
+  }, [tasks, searchQuery, filterModulo, filterDisciplina, filterArea, filterStatus]);
 
   // Abrir modal de apontamento
   const openTaskModal = (task) => {
@@ -534,11 +631,15 @@ export default function App() {
     const novaId = `TAREFA_${nextNum}_${Date.now().toString().slice(-4)}`;
     const nowStr = new Date().toLocaleDateString('pt-BR');
 
+    const isExt = newMod.includes('EXTERNA') || newMod.includes('GERAL');
     const novaTarefa = {
       id: novaId,
       tarefa: `Tarefa ${nextNum}`,
       disciplina: newDisc,
+      terceirizada: newDisc === 'ISOLAMENTO/JK',
+      empresaExecutora: newDisc === 'ISOLAMENTO/JK' ? 'JK Isolamento' : 'Elecnor',
       modulo: newMod,
+      area: isExt ? 'EXTERNO' : 'INTERNO',
       descricao: newDesc.trim().toUpperCase(),
       pct: 0,
       duracao: 1,
@@ -547,6 +648,11 @@ export default function App() {
       predecessora: '-',
       homens: 3,
       hh: Number(newHH) || 0,
+      regime: 'SEQUENCIAL',
+      qtdParalelas: 0,
+      tarefasParalelas: [],
+      meta0801: !isExt,
+      necessidade: '',
       equipe: '',
       obs: 'Cadastrada em campo',
       atualizadoPor: `${user.name} (${user.roleLabel})`,
@@ -574,17 +680,19 @@ export default function App() {
   // Exportar CSV para Excel
   const handleExportCSV = () => {
     const header = [
-      'TAREFA', 'MODULO_LOCAL', 'DISCIPLINA', 'DESCRICAO_ATIVIDADE',
-      'PROGRESSO_PCT', 'STATUS', 'INICIO_PREV', 'TERMINO_PREV',
-      'DURACAO_DIAS', 'HH_PREVISTO', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBSERVACAO'
+      'TAREFA', 'AREA', 'MODULO_LOCAL', 'DISCIPLINA', 'EMPRESA', 'DESCRICAO_ATIVIDADE',
+      'PROGRESSO_PCT', 'STATUS', 'PARALELISMO', 'INICIO_PREV', 'TERMINO_PREV',
+      'DURACAO_DIAS', 'QTD_HOMENS', 'HH_PREVISTO', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBSERVACAO'
     ];
     const rows = tasks.map((t) => {
       const p = Number(t.pct) || 0;
       const status = p >= 100 ? 'CONCLUÍDO' : p > 0 ? 'EM ANDAMENTO' : 'PENDENTE';
+      const par = p >= 100 ? 'CONCLUÍDO' : (t.regime || 'SEQUENCIAL');
       return [
-        `"${t.tarefa}"`, `"${t.modulo}"`, `"${t.disciplina}"`, `"${t.descricao}"`,
-        p, status, `"${t.inicio}"`, `"${t.termino}"`,
-        t.duracao || 0, t.hh || 0, `"${t.equipe || ''}"`,
+        `"${t.tarefa}"`, `"${t.area || ''}"`, `"${t.modulo}"`, `"${t.disciplina}"`,
+        `"${t.empresaExecutora || 'Elecnor'}"`, `"${t.descricao}"`,
+        p, status, `"${par}"`, `"${t.inicio}"`, `"${t.termino}"`,
+        t.duracao || 0, t.homens || 0, t.hh || 0, `"${t.equipe || ''}"`,
         `"${t.atualizadoPor || ''}"`, `"${t.atualizadoEm || ''}"`, `"${t.obs || ''}"`
       ].join(';');
     });
@@ -682,7 +790,7 @@ export default function App() {
 
           <div className="mt-4 pt-3 border-t border-slate-700/80 flex items-center justify-between text-[11px] text-slate-400">
             <span>Banco: {isFirebaseConfigured ? 'Nuvem Conectada' : 'Local + Fila Offline'}</span>
-            <span>Versão 1.0 • Mecânica</span>
+            <span>Versão 2.0 • Meta Interno 08/01/27</span>
           </div>
         </div>
       </div>
@@ -825,7 +933,17 @@ export default function App() {
                 ))}
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  value={filterArea}
+                  onChange={(e) => setFilterArea(e.target.value)}
+                  className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+                >
+                  <option value="TODAS">Área: Todas ({kpis.total})</option>
+                  <option value="INTERNO">INTERNO • Meta 08/01 ({kpis.internoTotal})</option>
+                  <option value="EXTERNO">EXTERNO / Estrutura ({kpis.total - kpis.internoTotal})</option>
+                </select>
+
                 <select
                   value={filterModulo}
                   onChange={(e) => setFilterModulo(e.target.value)}
@@ -876,15 +994,36 @@ export default function App() {
                           <span className="text-[10px] font-black px-2 py-0.5 rounded bg-slate-900 text-white">
                             {task.tarefa}
                           </span>
+                          {task.area === 'INTERNO' && (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">
+                              INTERNO • 08/01
+                            </span>
+                          )}
                           <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-blue-100 text-blue-800">
                             {task.modulo}
                           </span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                              task.terceirizada
+                                ? 'bg-slate-200 text-slate-800 border border-slate-300'
+                                : String(task.disciplina).includes('ISOLAMENTO')
+                                ? 'bg-amber-100 text-amber-900'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
                             {task.disciplina}
                           </span>
-                          {isDone && (
+                          {isDone ? (
                             <span className="text-[10px] font-black px-2 py-0.5 rounded bg-emerald-600 text-white flex items-center gap-1">
                               <CheckCircle2 className="w-3 h-3" /> CONCLUÍDO
+                            </span>
+                          ) : task.regime && String(task.regime).startsWith('PARALELA') ? (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                              {task.regime}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-blue-600 text-white">
+                              SEQUENCIAL
                             </span>
                           )}
                         </div>
@@ -895,6 +1034,12 @@ export default function App() {
 
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 mt-1.5">
                           <span>Previsto: <strong>{task.inicio}</strong> até <strong>{task.termino}</strong></span>
+                          {task.homens > 0 && (
+                            <span>
+                              Efetivo: <strong>{task.homens}H</strong>
+                              {task.terceirizada ? ' (JK Terceiros)' : ''}
+                            </span>
+                          )}
                           {task.predecessora && task.predecessora !== '-' && (
                             <span>Pred.: <strong>{task.predecessora}</strong></span>
                           )}
@@ -941,6 +1086,7 @@ export default function App() {
                   <button
                     onClick={() => {
                       setSearchQuery('');
+                      setFilterArea('TODAS');
                       setFilterModulo('TODOS');
                       setFilterDisciplina('TODAS');
                       setFilterStatus('TODOS');
@@ -960,9 +1106,9 @@ export default function App() {
           <div className="space-y-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-                <span className="text-[11px] font-semibold text-slate-500">Total de Atividades</span>
-                <p className="text-xl font-black text-slate-900 mt-0.5">{kpis.total}</p>
-                <span className="text-[10px] text-slate-400">Cronograma Caldeira</span>
+                <span className="text-[11px] font-semibold text-slate-500">Meta Interno (08/01)</span>
+                <p className="text-xl font-black text-indigo-700 mt-0.5">{kpis.internoConcluidas}/{kpis.internoTotal}</p>
+                <span className="text-[10px] text-slate-400">Total Geral: {kpis.total} tarefas</span>
               </div>
               <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
                 <span className="text-[11px] font-semibold text-slate-500">Concluídas (100%)</span>
@@ -972,14 +1118,14 @@ export default function App() {
                 </span>
               </div>
               <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-                <span className="text-[11px] font-semibold text-slate-500">Em Andamento</span>
-                <p className="text-xl font-black text-blue-600 mt-0.5">{kpis.emAndamento}</p>
-                <span className="text-[10px] text-slate-400">{kpis.naoIniciadas} não iniciadas</span>
+                <span className="text-[11px] font-semibold text-slate-500">HH Próprio Elecnor</span>
+                <p className="text-xl font-black text-blue-600 mt-0.5">{Math.round(kpis.execHH)} / {Math.round(kpis.totalHH)}</p>
+                <span className="text-[10px] text-slate-400">JK Terceiros: {Math.round(kpis.jkHH)} HH (fora)</span>
               </div>
               <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-                <span className="text-[11px] font-semibold text-slate-500">Avanço Médio Geral</span>
-                <p className="text-xl font-black text-slate-900 mt-0.5">{kpis.mediaGeral.toFixed(1)}%</p>
-                <span className="text-[10px] text-slate-400">Pond. HH: {kpis.pctPonderadoHH.toFixed(1)}%</span>
+                <span className="text-[11px] font-semibold text-slate-500">Avanço Ponderado HH</span>
+                <p className="text-xl font-black text-slate-900 mt-0.5">{kpis.pctPonderadoHH.toFixed(1)}%</p>
+                <span className="text-[10px] text-slate-400">Média simples: {kpis.mediaGeral.toFixed(1)}%</span>
               </div>
             </div>
 
@@ -1110,7 +1256,8 @@ export default function App() {
                       className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold"
                     >
                       <option value="MECÂNICA">MECÂNICA</option>
-                      <option value="MECÂNICA/ISOLAMENTO">MECÂNICA/ISOLAMENTO</option>
+                      <option value="ISOLAMENTO/ELECNOR">ISOLAMENTO/ELECNOR</option>
+                      <option value="ISOLAMENTO/JK">ISOLAMENTO/JK (Terceiros)</option>
                       <option value="TUBULAÇÃO">TUBULAÇÃO</option>
                       <option value="ELÉTRICA">ELÉTRICA</option>
                     </select>
