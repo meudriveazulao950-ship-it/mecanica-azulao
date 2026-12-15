@@ -3,17 +3,16 @@ import {
   Search, CheckCircle2, Wifi, WifiOff,
   Wrench, ClipboardList, RotateCcw,
   Smartphone, Download, ChevronRight,
-  Plus, Calendar, Award, AlertCircle
+  Plus, Award, AlertCircle
 } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import {
-  getFirestore, collection, doc, onSnapshot, setDoc,
+  getFirestore, collection, doc, onSnapshot, setDoc, deleteDoc,
   writeBatch, enableIndexedDbPersistence
 } from 'firebase/firestore';
 import initialTasksData from './tarefasMecanica.json';
 import { firebaseConfig } from './firebaseConfig';
 
-// Inicialização segura do Firebase
 let db = null;
 const isFirebaseConfigured = firebaseConfig.apiKey && !firebaseConfig.apiKey.includes('COLE_SUA');
 
@@ -45,65 +44,44 @@ const EQUIPES_PADRAO = [
   'Encarregado 04 — Tubulação & Válvulas',
 ];
 
-const SCHEDULE_VERSION_KEY = 'mecanica_azulao_sched_ver_v2_08jan27';
-
-function normalizeDescKey(desc) {
-  return String(desc || '')
-    .toUpperCase()
-    .replace(/\[MOD\.[^\]]+\]/g, '')
-    .replace(/[^A-Z0-9]/g, '');
-}
+const SCHEDULE_VERSION_KEY = 'mecanica_azulao_sched_ver_v4_14dez26_sync';
 
 function hydrateInitialTasks() {
   return initialTasksData.map((t) => ({
     ...t,
     equipe: '',
     obs: '',
-    atualizadoPor: 'Cronograma Calibrado (Meta 08/01/27)',
-    atualizadoEm: '13/12/2026',
+    atualizadoPor: 'Cronograma Revisado (14/12/2026)',
+    atualizadoEm: '14/12/2026',
   }));
 }
 
-function mergeSchedulePreservingProgress(existingList) {
+function buildFreshSchedulePreservingCustom(existingList) {
   const base = hydrateInitialTasks();
   if (!Array.isArray(existingList) || existingList.length === 0) return base;
 
-  const byDesc = new Map();
   const byId = new Map();
   existingList.forEach((old) => {
     if (old?.id) byId.set(old.id, old);
-    const k = normalizeDescKey(old?.descricao);
-    if (k && !byDesc.has(k)) byDesc.set(k, old);
   });
 
-  const matchedOldIds = new Set();
   const merged = base.map((item) => {
-    const k = normalizeDescKey(item.descricao);
-    const prev = byDesc.get(k) || (existingList.length === base.length ? byId.get(item.id) : null);
+    const prev = byId.get(item.id);
     if (!prev) return item;
-    matchedOldIds.add(prev.id);
-    const prevPct = Number(prev.pct) || 0;
-    const basePct = Number(item.pct) || 0;
-    const hasFieldHistory = prev.atualizadoPor && !String(prev.atualizadoPor).includes('Cronograma Caldeira');
     return {
       ...item,
-      pct: hasFieldHistory ? prevPct : Math.max(prevPct, basePct),
       equipe: prev.equipe || item.equipe,
       obs: prev.obs || item.obs,
-      atualizadoPor: hasFieldHistory ? prev.atualizadoPor : item.atualizadoPor,
-      atualizadoEm: hasFieldHistory ? prev.atualizadoEm : item.atualizadoEm,
     };
   });
 
-  // Preserve custom field-added tasks (TAREFA_N_XXXX)
   const customTasks = existingList.filter(
-    (old) => old?.id && /^TAREFA_\d+_\d+$/.test(old.id) && !matchedOldIds.has(old.id)
+    (old) => old?.id && /^TAREFA_\d+_\d+$/.test(old.id)
   );
   return [...customTasks, ...merged];
 }
 
 export default function App() {
-  // Perfil do usuário
   const [user, setUser] = useState(() => {
     try {
       const saved = localStorage.getItem('mecanica_azulao_user_v1');
@@ -125,7 +103,8 @@ export default function App() {
   });
   const [novaEquipeNome, setNovaEquipeNome] = useState('');
 
-  // Lista de atividades (65 tarefas do cronograma calibrado Meta 08/01 + novas cadastradas)
+  const [needsCloudPush, setNeedsCloudPush] = useState(false);
+
   const [tasks, setTasks] = useState(() => {
     try {
       const cached = localStorage.getItem('mecanica_azulao_tasks_v1');
@@ -134,9 +113,10 @@ export default function App() {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) {
           if (appliedVer !== '1') {
-            const migrated = mergeSchedulePreservingProgress(parsed);
+            const migrated = buildFreshSchedulePreservingCustom(parsed);
             localStorage.setItem('mecanica_azulao_tasks_v1', JSON.stringify(migrated));
             localStorage.setItem(SCHEDULE_VERSION_KEY, '1');
+            setNeedsCloudPush(true);
             return migrated;
           }
           return parsed;
@@ -144,10 +124,10 @@ export default function App() {
       }
     } catch {}
     localStorage.setItem(SCHEDULE_VERSION_KEY, '1');
+    setNeedsCloudPush(true);
     return hydrateInitialTasks();
   });
 
-  // Status de rede e fila offline
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [simulatedOffline, setSimulatedOffline] = useState(false);
   const effectiveOnline = isOnline && !simulatedOffline;
@@ -170,15 +150,13 @@ export default function App() {
     }
   });
 
-  // Navegação e filtros
-  const [activeTab, setActiveTab] = useState('campo'); // campo | painel | nova | retrabalho | app
+  const [activeTab, setActiveTab] = useState('campo');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterModulo, setFilterModulo] = useState('TODOS');
   const [filterDisciplina, setFilterDisciplina] = useState('TODAS');
-  const [filterArea, setFilterArea] = useState('TODAS'); // TODAS | INTERNO | EXTERNO
-  const [filterStatus, setFilterStatus] = useState('PENDENTES'); // TODOS | PENDENTES | ANDAMENTO | CONCLUIDOS
+  const [filterArea, setFilterArea] = useState('TODAS');
+  const [filterStatus, setFilterStatus] = useState('TODOS');
 
-  // Modal de lançamento de avanço (%)
   const [selectedTask, setSelectedTask] = useState(null);
   const [pctInput, setPctInput] = useState(0);
   const [teamInput, setTeamInput] = useState('');
@@ -186,12 +164,10 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState('');
   const [completedBanner, setCompletedBanner] = useState(null);
 
-  // Modal de reabertura / retrabalho
   const [reworkTask, setReworkTask] = useState(null);
   const [reworkPct, setReworkPct] = useState(0);
   const [reworkReason, setReworkReason] = useState('');
 
-  // Formulário de Nova Atividade
   const [newMod, setNewMod] = useState('Mod. 1');
   const [newDisc, setNewDisc] = useState('MECÂNICA');
   const [newDesc, setNewDesc] = useState('');
@@ -231,42 +207,53 @@ export default function App() {
     localStorage.setItem('mecanica_azulao_logs_v1', JSON.stringify(auditLogs));
   }, [auditLogs]);
 
-  // Escuta em tempo real no Firebase (coleções exclusivas da Mecânica)
+  // Publica a nova base de 66 tarefas (incluindo 31A e 31B) no Firebase e remove a antiga TAREFA_31
   useEffect(() => {
-    if (!db) return;
+    if (!db || !effectiveOnline || !needsCloudPush) return;
+    const pushNewBaseline = async () => {
+      try {
+        const batch = writeBatch(db);
+        tasks.forEach((t) => {
+          batch.set(doc(db, 'mecanica_ute_azulao_atividades', t.id), t, { merge: true });
+        });
+        await batch.commit();
+        await deleteDoc(doc(db, 'mecanica_ute_azulao_atividades', 'TAREFA_31')).catch(() => {});
+        setNeedsCloudPush(false);
+        showToast('✅ Base atualizada (66 tarefas, 31A e 31B) sincronizada!');
+      } catch (err) {
+        console.error('Erro ao publicar nova base:', err);
+      }
+    };
+    pushNewBaseline();
+  }, [effectiveOnline, needsCloudPush, tasks]);
+
+  useEffect(() => {
+    if (!db || needsCloudPush) return;
     const unsubTasks = onSnapshot(collection(db, 'mecanica_ute_azulao_atividades'), (snap) => {
       if (snap.empty) return;
       const cloudMap = {};
       snap.forEach((docSnap) => {
-        cloudMap[docSnap.id] = docSnap.data();
+        if (docSnap.id !== 'TAREFA_31') {
+          cloudMap[docSnap.id] = docSnap.data();
+        }
       });
 
       setTasks((prev) => {
-        const cloudByDesc = new Map();
-        Object.values(cloudMap).forEach((c) => {
-          const k = normalizeDescKey(c?.descricao);
-          if (k && !cloudByDesc.has(k)) cloudByDesc.set(k, c);
-        });
-
-        const matchedCloudIds = new Set();
         const updatedExisting = prev.map((t) => {
-          const k = normalizeDescKey(t.descricao);
-          const c = cloudByDesc.get(k) || (Object.keys(cloudMap).length === prev.length ? cloudMap[t.id] : null);
+          const c = cloudMap[t.id];
           if (!c) return t;
-          if (c.id) matchedCloudIds.add(c.id);
-          const hasFieldUpdate = c.atualizadoPor && !String(c.atualizadoPor).includes('Cronograma Caldeira');
           return {
             ...t,
-            pct: hasFieldUpdate ? (Number(c.pct) ?? t.pct) : Math.max(Number(c.pct) || 0, Number(t.pct) || 0),
-            equipe: c.equipe || t.equipe,
-            obs: c.obs || t.obs,
-            atualizadoPor: hasFieldUpdate ? c.atualizadoPor : t.atualizadoPor,
-            atualizadoEm: hasFieldUpdate ? c.atualizadoEm : t.atualizadoEm,
+            pct: c.pct !== undefined ? Number(c.pct) : t.pct,
+            equipe: c.equipe !== undefined ? c.equipe : t.equipe,
+            obs: c.obs !== undefined ? c.obs : t.obs,
+            atualizadoPor: c.atualizadoPor || t.atualizadoPor,
+            atualizadoEm: c.atualizadoEm || t.atualizadoEm,
           };
         });
 
         const brandNew = Object.values(cloudMap).filter(
-          (c) => c.id && /^TAREFA_\d+_\d+$/.test(c.id) && !matchedCloudIds.has(c.id) && !prev.some((p) => p.id === c.id)
+          (c) => c.id && /^TAREFA_\d+_\d+$/.test(c.id) && !prev.some((p) => p.id === c.id)
         );
         return [...brandNew, ...updatedExisting];
       });
@@ -293,9 +280,8 @@ export default function App() {
       unsubTasks();
       unsubLogs();
     };
-  }, []);
+  }, [needsCloudPush]);
 
-  // Sincronização automática da fila offline ao voltar o sinal
   useEffect(() => {
     if (!effectiveOnline || pendingQueue.length === 0) return;
 
@@ -363,7 +349,6 @@ export default function App() {
     localStorage.removeItem('mecanica_azulao_user_v1');
   };
 
-  // Listas de módulos e disciplinas
   const uniqueModulos = useMemo(() => {
     const s = new Set(tasks.map((t) => t.modulo).filter(Boolean));
     return ['TODOS', ...Array.from(s).sort()];
@@ -374,7 +359,6 @@ export default function App() {
     return ['TODAS', ...Array.from(s).sort()];
   }, [tasks]);
 
-  // Indicadores Gerais (separando escopo próprio Elecnor vs. Terceiros JK Isolamento)
   const kpis = useMemo(() => {
     const total = tasks.length;
     let concluidas = 0;
@@ -427,7 +411,6 @@ export default function App() {
     };
   }, [tasks]);
 
-  // Resumo por Módulo da Caldeira
   const modulosBreakdown = useMemo(() => {
     const groups = {};
     tasks.forEach((t) => {
@@ -443,7 +426,6 @@ export default function App() {
     }));
   }, [tasks]);
 
-  // Filtro da tela de campo
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return tasks.filter((t) => {
@@ -463,7 +445,6 @@ export default function App() {
     });
   }, [tasks, searchQuery, filterModulo, filterDisciplina, filterArea, filterStatus]);
 
-  // Abrir modal de apontamento
   const openTaskModal = (task) => {
     if (!user?.podeEditar) {
       showToast('Perfil Gerência possui acesso somente leitura.');
@@ -475,7 +456,6 @@ export default function App() {
     setObsInput(task.obs || '');
   };
 
-  // Confirmar lançamento de avanço (%)
   const handleConfirmProgress = async () => {
     if (!selectedTask) return;
     const novoPct = Math.min(100, Math.max(0, Math.round((Number(pctInput) || 0) * 10) / 10));
@@ -555,7 +535,6 @@ export default function App() {
     setSelectedTask(null);
   };
 
-  // Confirmar reabertura / retrabalho
   const handleConfirmRework = async () => {
     if (!reworkTask) return;
     if (!reworkReason.trim()) {
@@ -615,7 +594,6 @@ export default function App() {
     setReworkReason('');
   };
 
-  // Cadastrar Nova Atividade
   const handleAddNewTask = async (e) => {
     e.preventDefault();
     if (!user?.podeCadastrar) {
@@ -677,7 +655,6 @@ export default function App() {
     showToast(`✅ Atividade "${novaTarefa.tarefa}" adicionada à lista!`);
   };
 
-  // Exportar CSV para Excel
   const handleExportCSV = () => {
     const header = [
       'TAREFA', 'AREA', 'MODULO_LOCAL', 'DISCIPLINA', 'EMPRESA', 'DESCRICAO_ATIVIDADE',
@@ -706,9 +683,6 @@ export default function App() {
     showToast('📊 Planilha CSV da Mecânica exportada!');
   };
 
-  // ============================================================================
-  // TELA DE LOGIN / SELEÇÃO DE PERFIL
-  // ============================================================================
   if (!user) {
     return (
       <div className="min-h-screen bg-slate-900 text-white flex flex-col justify-center p-4">
@@ -790,19 +764,15 @@ export default function App() {
 
           <div className="mt-4 pt-3 border-t border-slate-700/80 flex items-center justify-between text-[11px] text-slate-400">
             <span>Banco: {isFirebaseConfigured ? 'Nuvem Conectada' : 'Local + Fila Offline'}</span>
-            <span>Versão 2.0 • Meta Interno 08/01/27</span>
+            <span>Versão 4.0 • 66 Atividades</span>
           </div>
         </div>
       </div>
     );
   }
 
-  // ============================================================================
-  // SHELL PRINCIPAL DO APLICATIVO
-  // ============================================================================
   return (
     <div className="min-h-screen bg-slate-100 pb-24 flex flex-col">
-      {/* BARRA SUPERIOR */}
       <header className="bg-slate-900 text-white sticky top-0 z-30 shadow-md">
         <div className="max-w-5xl mx-auto px-3 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -830,7 +800,6 @@ export default function App() {
           </button>
         </div>
 
-        {/* FAIXA DE STATUS OFFLINE / ONLINE */}
         <div
           className={`px-3 py-1.5 text-xs font-semibold flex items-center justify-between ${
             effectiveOnline
@@ -862,14 +831,12 @@ export default function App() {
         </div>
       </header>
 
-      {/* TOAST DE NOTIFICAÇÃO */}
       {toastMsg && (
         <div className="fixed top-24 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-xl border border-blue-400/50 max-w-[92vw] text-center">
           {toastMsg}
         </div>
       )}
 
-      {/* AVISO DESTACADO DE ATIVIDADE CONCLUÍDA (100%) */}
       {completedBanner && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white max-w-sm w-full rounded-3xl p-6 text-center shadow-2xl border-2 border-emerald-500 space-y-4">
@@ -894,18 +861,15 @@ export default function App() {
         </div>
       )}
 
-      {/* CONTEÚDO PRINCIPAL */}
       <main className="max-w-5xl w-full mx-auto px-3 pt-3 flex-1">
-        {/* ==================== ABA 1: CAMPO (ATIVIDADES) ==================== */}
         {activeTab === 'campo' && (
           <div className="space-y-3">
-            {/* Barra de Busca e Filtros */}
             <div className="bg-white p-3 rounded-2xl shadow-sm border border-slate-200 space-y-2.5">
               <div className="relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  placeholder="Buscar por número da tarefa, módulo ou descrição da atividade..."
+                  placeholder="Buscar por número da tarefa (ex: 31A, 31B), módulo ou descrição..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-blue-500"
@@ -914,10 +878,10 @@ export default function App() {
 
               <div className="flex flex-wrap gap-1.5">
                 {[
+                  { id: 'TODOS', label: `Todas (${kpis.total})` },
                   { id: 'PENDENTES', label: `Pendentes (${kpis.naoIniciadas + kpis.emAndamento})` },
                   { id: 'ANDAMENTO', label: `Em Andamento (${kpis.emAndamento})` },
                   { id: 'CONCLUIDOS', label: `Concluídas (${kpis.concluidas})` },
-                  { id: 'TODOS', label: `Todas (${kpis.total})` },
                 ].map((st) => (
                   <button
                     key={st.id}
@@ -971,7 +935,6 @@ export default function App() {
               <span className="text-emerald-700 font-bold">{kpis.concluidas} concluída(s)</span>
             </div>
 
-            {/* Lista de Cards de Atividades */}
             <div className="space-y-2.5">
               {filteredTasks.map((task) => {
                 const p = Number(task.pct) || 0;
@@ -1064,7 +1027,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Barra de Progresso */}
                     <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden mt-2.5">
                       <div
                         className={`h-full transition-all ${isDone ? 'bg-emerald-500' : 'bg-blue-600'}`}
@@ -1101,7 +1063,6 @@ export default function App() {
           </div>
         )}
 
-        {/* ==================== ABA 2: PAINEL / CONTROLE ==================== */}
         {activeTab === 'painel' && (
           <div className="space-y-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -1129,7 +1090,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Exportação CSV */}
             <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="font-extrabold text-sm text-slate-900">Exportar Cronograma Atualizado (Excel)</h3>
@@ -1143,7 +1103,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* Avanço por Módulo / Frente */}
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
               <h3 className="font-extrabold text-sm text-slate-900">Avanço por Módulo / Frente da Caldeira</h3>
               {modulosBreakdown.map((m) => (
@@ -1164,7 +1123,6 @@ export default function App() {
               ))}
             </div>
 
-            {/* Histórico Permanente de Movimentos */}
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
               <div className="flex items-center justify-between mb-2">
                 <h3 className="font-extrabold text-sm text-slate-900">Histórico de Atualizações em Campo</h3>
@@ -1212,7 +1170,6 @@ export default function App() {
           </div>
         )}
 
-        {/* ==================== ABA 3: NOVA ATIVIDADE ==================== */}
         {activeTab === 'nova' && (
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-4">
             <div>
@@ -1319,7 +1276,6 @@ export default function App() {
           </div>
         )}
 
-        {/* ==================== ABA 4: REABRIR / RETRABALHO ==================== */}
         {activeTab === 'retrabalho' && (
           <div className="space-y-3">
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
@@ -1358,7 +1314,6 @@ export default function App() {
           </div>
         )}
 
-        {/* ==================== ABA 5: INSTALAR NO CELULAR ==================== */}
         {activeTab === 'app' && (
           <div className="space-y-3">
             <div className="bg-slate-900 text-white p-4 rounded-2xl shadow-md space-y-2">
@@ -1418,7 +1373,6 @@ export default function App() {
         )}
       </main>
 
-      {/* ==================== MODAL DE LANÇAMENTO EM PORCENTAGEM (%) ==================== */}
       {selectedTask && (
         <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 overflow-y-auto">
           <div className="bg-white w-full max-w-md rounded-2xl p-4 sm:p-5 shadow-2xl border border-slate-200 space-y-3.5 my-auto">
@@ -1435,7 +1389,6 @@ export default function App() {
               </p>
             </div>
 
-            {/* Botões rápidos de porcentagem */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">Selecione o Avanço (%)</label>
               <div className="grid grid-cols-5 gap-1.5">
@@ -1458,7 +1411,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Campo numérico exato + Botão Concluir 100% */}
             <div className="flex items-center gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
               <div className="flex items-center gap-1.5">
                 <input
@@ -1536,7 +1488,6 @@ export default function App() {
         </div>
       )}
 
-      {/* ==================== MODAL DE REABERTURA ==================== */}
       {reworkTask && (
         <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4">
           <div className="bg-white w-full max-w-md rounded-2xl p-5 shadow-2xl border border-red-200 space-y-4">
@@ -1591,7 +1542,6 @@ export default function App() {
         </div>
       )}
 
-      {/* ==================== BARRA DE NAVEGAÇÃO INFERIOR ==================== */}
       <nav className="fixed bottom-0 inset-x-0 bg-slate-900 text-slate-400 border-t border-slate-800 z-30">
         <div className="max-w-5xl mx-auto grid grid-cols-5">
           {[
