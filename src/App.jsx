@@ -2680,37 +2680,50 @@ export default function App() {
         {/* ===================================================================== */}
         {activeTab === 'painel' && (
           <div className="space-y-5">
+            {/* 4 CARDS DE KPI COM CORES DISTINTAS */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              <div className="bg-[#1a1f26] p-4 rounded-2xl border border-slate-700/80 shadow-sm">
-                <span className="text-[11px] font-bold uppercase text-slate-400">Meta Interno (08/01)</span>
+              <div className="bg-[#1a1f26] p-4 rounded-2xl border border-indigo-500/40 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase text-indigo-300">Meta Interno (08/01)</span>
+                  <span className="w-2 h-2 rounded-full bg-indigo-400" />
+                </div>
                 <p className="text-2xl font-black text-white mt-1">
                   {kpis.internoConcluidas} <span className="text-sm font-normal text-slate-400">/ {kpis.internoTotal}</span>
                 </p>
-                <span className="text-xs text-sky-300 font-semibold block mt-1">
+                <span className="text-xs text-indigo-300 font-semibold block mt-1">
                   Total Geral: {kpis.total} tarefas
                 </span>
               </div>
 
-              <div className="bg-[#1a1f26] p-4 rounded-2xl border border-slate-700/80 shadow-sm">
-                <span className="text-[11px] font-bold uppercase text-slate-400">Concluídas (100%)</span>
+              <div className="bg-[#1a1f26] p-4 rounded-2xl border border-emerald-500/40 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase text-emerald-400">Concluídas (100%)</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                </div>
                 <p className="text-2xl font-black text-emerald-400 mt-1">{kpis.concluidas}</p>
-                <span className="text-xs font-bold text-slate-300 block mt-1">
+                <span className="text-xs font-bold text-emerald-300/90 block mt-1">
                   {kpis.total > 0 ? ((kpis.concluidas / kpis.total) * 100).toFixed(1) : 0}% das atividades
                 </span>
               </div>
 
-              <div className="bg-[#1a1f26] p-4 rounded-2xl border border-slate-700/80 shadow-sm">
-                <span className="text-[11px] font-bold uppercase text-slate-400">HH Próprio Elecnor</span>
+              <div className="bg-[#1a1f26] p-4 rounded-2xl border border-slate-400/40 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase text-slate-200">HH Próprio Elecnor</span>
+                  <span className="w-2 h-2 rounded-full bg-slate-200" />
+                </div>
                 <p className="text-2xl font-black text-white mt-1">
                   {Math.round(kpis.execHH)} <span className="text-sm font-normal text-slate-400">/ {Math.round(kpis.totalHH)}</span>
                 </p>
-                <span className="text-xs text-slate-400 block mt-1">
+                <span className="text-xs text-orange-300 font-semibold block mt-1">
                   JK Terceiros: {Math.round(kpis.jkHH)} HH (fora)
                 </span>
               </div>
 
-              <div className="bg-[#1a1f26] p-4 rounded-2xl border border-slate-700/80 shadow-sm">
-                <span className="text-[11px] font-bold uppercase text-slate-400">Avanço Ponderado HH</span>
+              <div className="bg-[#1a1f26] p-4 rounded-2xl border border-sky-500/40 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase text-sky-400">Avanço Ponderado HH</span>
+                  <span className="w-2 h-2 rounded-full bg-sky-400" />
+                </div>
                 <p className="text-2xl font-black text-sky-400 mt-1">{kpis.pctPonderadoHH.toFixed(1)}%</p>
                 <span className="text-xs text-slate-300 block mt-1">
                   Média simples: {kpis.mediaGeral.toFixed(1)}%
@@ -2718,10 +2731,11 @@ export default function App() {
               </div>
             </div>
 
+            {/* BARRA DE EXPORTAÇÃO EXCEL */}
             <div className="bg-[#1a1f26] p-4 rounded-2xl border border-slate-700/80 shadow-sm flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-extrabold text-sm text-white flex items-center gap-2">
-                  <FileSpreadsheet className="w-4 h-4 text-sky-400" />
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
                   Exportar Cronograma Atualizado (.xlsx)
                 </h3>
                 <p className="text-xs text-slate-400">
@@ -2730,32 +2744,79 @@ export default function App() {
               </div>
               <button
                 onClick={handleExportExcel}
-                className="bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white font-extrabold text-xs px-4 py-2.5 rounded-xl flex items-center gap-1.5 shadow border border-sky-400/40"
+                className="bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs px-4 py-2.5 rounded-xl flex items-center gap-1.5 shadow border border-emerald-400/40"
               >
                 <Download className="w-4 h-4" /> Baixar Planilha Excel (.xlsx)
               </button>
             </div>
 
-            <div className="bg-[#1a1f26] p-5 rounded-2xl border border-slate-700/80 shadow-sm space-y-3.5">
-              <h3 className="font-extrabold text-sm text-white">Avanço por Módulo / Frente da Caldeira</h3>
-              {modulosBreakdown.map((m) => (
-                <div key={m.modulo} className="space-y-1.5">
-                  <div className="flex justify-between text-xs">
-                    <span className="font-bold text-slate-200">{m.modulo}</span>
-                    <span className="font-extrabold text-sky-300 font-mono">
-                      {m.pctMedio.toFixed(1)}% ({m.concluidas}/{m.total} concluídas)
-                    </span>
-                  </div>
-                  <div className="w-full h-2.5 bg-[#111418] rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-gradient-to-r from-slate-300 to-sky-500 rounded-full transition-all duration-500"
-                      style={{ width: `${Math.min(100, m.pctMedio)}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
+            {/* RESUMO POR DISCIPLINA (MESMAS CORES VIVAS DA TELA DE CAMPO) */}
+            <div className="bg-[#1a1f26] p-5 rounded-2xl border border-slate-700/80 shadow-sm space-y-3">
+              <h3 className="font-extrabold text-sm text-white">Avanço por Disciplina</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {uniqueDisciplinas.filter((d) => d !== 'TODAS').map((disc) => {
+                  const list = tasks.filter((t) => t.disciplina === disc);
+                  const done = list.filter((t) => (Number(t.pct) || 0) >= 100).length;
+                  const avg = list.length > 0 ? list.reduce((a, b) => a + (Number(b.pct) || 0), 0) / list.length : 0;
+                  const dUp = disc.toUpperCase();
+                  const styleObj = dUp.includes('JK')
+                    ? { badge: 'bg-orange-500/20 text-orange-300 border-orange-500/40', bar: 'bg-orange-500', pctTxt: 'text-orange-300' }
+                    : dUp.includes('ISOLAMENTO')
+                    ? { badge: 'bg-amber-400/20 text-amber-300 border-amber-400/40', bar: 'bg-amber-400', pctTxt: 'text-amber-300' }
+                    : dUp.includes('ELÉTRICA') || dUp.includes('ELETRICA')
+                    ? { badge: 'bg-yellow-300/20 text-yellow-200 border-yellow-300/40', bar: 'bg-yellow-300', pctTxt: 'text-yellow-200' }
+                    : { badge: 'bg-white text-slate-950 border-white', bar: 'bg-slate-200', pctTxt: 'text-white' };
+
+                  return (
+                    <div key={disc} className="bg-[#111418] p-3.5 rounded-xl border border-slate-700/80 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded border ${styleObj.badge}`}>
+                          {disc}
+                        </span>
+                        <span className={`text-sm font-black ${styleObj.pctTxt}`}>{avg.toFixed(1)}%</span>
+                      </div>
+                      <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                        <div className={`h-full rounded-full ${avg >= 100 ? 'bg-emerald-500' : styleObj.bar}`} style={{ width: `${Math.min(100, avg)}%` }} />
+                      </div>
+                      <div className="text-[11px] text-slate-400 flex justify-between">
+                        <span>{list.length} atividade(s)</span>
+                        <span className="text-emerald-400 font-bold">{done} concluída(s)</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
+            {/* AVANÇO POR MÓDULO / FRENTE DA CALDEIRA */}
+            <div className="bg-[#1a1f26] p-5 rounded-2xl border border-slate-700/80 shadow-sm space-y-3.5">
+              <h3 className="font-extrabold text-sm text-white">Avanço por Módulo / Frente da Caldeira</h3>
+              {modulosBreakdown.map((m) => {
+                const modDone = m.pctMedio >= 100;
+                return (
+                  <div key={m.modulo} className="space-y-1.5">
+                    <div className="flex justify-between text-xs items-center gap-2">
+                      <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/40 font-extrabold">
+                        {m.modulo}
+                      </span>
+                      <span className={`font-extrabold font-mono ${modDone ? 'text-emerald-400' : 'text-sky-300'}`}>
+                        {m.pctMedio.toFixed(1)}% ({m.concluidas}/{m.total} concluídas)
+                      </span>
+                    </div>
+                    <div className="w-full h-2.5 bg-[#111418] rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          modDone ? 'bg-emerald-500' : 'bg-gradient-to-r from-slate-200 to-sky-400'
+                        }`}
+                        style={{ width: `${Math.min(100, m.pctMedio)}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* HISTÓRICO COMPLETO DE ATUALIZAÇÕES EM CAMPO */}
             <div className="bg-[#1a1f26] p-5 rounded-2xl border border-slate-700/80 shadow-sm">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="font-extrabold text-sm text-white">Histórico Completo de Atualizações em Campo</h3>
@@ -2773,11 +2834,11 @@ export default function App() {
                       className="p-3 rounded-xl bg-[#111418] border border-slate-700/80 text-xs flex items-start justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span
                             className={`text-[10px] font-bold px-2 py-0.5 rounded ${
                               log.type === 'CONCLUÍDO'
-                                ? 'bg-slate-200 text-slate-950'
+                                ? 'bg-emerald-600 text-white'
                                 : log.type === 'REABERTURA'
                                 ? 'bg-red-950 text-red-300 border border-red-500/40'
                                 : 'bg-sky-950 text-sky-300 border border-sky-500/40'
@@ -2786,18 +2847,18 @@ export default function App() {
                             {log.type}
                           </span>
                           <span className="font-bold text-white">
-                            {log.tarefa} • {log.modulo}
+                            {log.tarefa} • <span className="text-sky-300">{log.modulo}</span>
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-300 truncate mt-1">{log.descricao}</p>
                         <p className="text-[10px] text-slate-400 mt-0.5">
                           Por <strong className="text-slate-200">{log.user}</strong> • {log.oldPct}% →{' '}
-                          <strong className="text-sky-300">{log.newPct}%</strong>
+                          <strong className={log.newPct >= 100 ? 'text-emerald-400' : 'text-sky-300'}>{log.newPct}%</strong>
                         </p>
                       </div>
                       <div className="text-right shrink-0 text-[10px] text-slate-400">
                         <div>{log.fieldTime}</div>
-                        <div className={log.synced ? 'text-sky-400 font-bold' : 'text-slate-300 font-bold'}>
+                        <div className={log.synced ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
                           {log.synced ? `Nuvem: ${log.cloudTime}` : 'Fila Offline'}
                         </div>
                       </div>
