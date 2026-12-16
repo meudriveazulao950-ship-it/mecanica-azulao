@@ -3,7 +3,8 @@ import {
   Search, CheckCircle2, Wifi, WifiOff,
   Wrench, ClipboardList, RotateCcw,
   Smartphone, Download, ChevronRight,
-  Plus, Award, AlertCircle
+  Plus, Award, AlertCircle, History,
+  BarChart3, Layers, Users, FileSpreadsheet
 } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import {
@@ -11,6 +12,18 @@ import {
   writeBatch, enableIndexedDbPersistence
 } from 'firebase/firestore';
 import { firebaseConfig } from './firebaseConfig';
+
+// Carregador dinâmico de SheetJS (XLSX) via CDN em tempo de execução (evita erro de build no Vite/Vercel)
+async function getXLSX() {
+  if (window.XLSX) return window.XLSX;
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+    script.onload = () => resolve(window.XLSX);
+    script.onerror = () => reject(new Error('Falha ao carregar leitor Excel'));
+    document.head.appendChild(script);
+  });
+}
 
 const INITIAL_TASKS_DATA = [
   {
@@ -1468,7 +1481,7 @@ const INITIAL_TASKS_DATA = [
 ];
 
 let db = null;
-const isFirebaseConfigured = firebaseConfig.apiKey && !firebaseConfig.apiKey.includes('COLE_SUA');
+const isFirebaseConfigured = firebaseConfig && firebaseConfig.apiKey && !firebaseConfig.apiKey.includes('COLE_SUA');
 
 if (isFirebaseConfigured) {
   try {
@@ -1672,7 +1685,7 @@ export default function App() {
         await batch.commit();
         await deleteDoc(doc(db, 'mecanica_ute_azulao_atividades', 'TAREFA_31')).catch(() => {});
         setNeedsCloudPush(false);
-        showToast('✅ Base atualizada (66 tarefas, 31A e 31B) sincronizada!');
+        showToast('Base atualizada (66 tarefas, 31A e 31B) sincronizada!');
       } catch (err) {
         console.error('Erro ao publicar nova base:', err);
       }
@@ -1770,7 +1783,7 @@ export default function App() {
         )
       );
       setPendingQueue([]);
-      showToast(`✅ ${queueCopy.length} apontamento(s) sincronizado(s) com a nuvem!`);
+      showToast(`${queueCopy.length} apontamento(s) sincronizado(s) com a nuvem!`);
     };
 
     flushQueue();
@@ -1969,7 +1982,7 @@ export default function App() {
           usuario: user.name,
         });
       } else {
-        showToast(`✅ ${selectedTask.tarefa} atualizada para ${novoPct}%!`);
+        showToast(`${selectedTask.tarefa} atualizada para ${novoPct}%!`);
       }
     } else {
       setPendingQueue((prev) => [...prev, { logId, taskId: selectedTask.id, payload, logEntry: newLog }]);
@@ -1981,7 +1994,7 @@ export default function App() {
           usuario: `${user.name} (Salvo Offline)`,
         });
       } else {
-        showToast(`📴 Salvo offline (${novoPct}%). Sincronizará ao voltar o sinal.`);
+        showToast(`Salvo offline (${novoPct}%). Sincronizará ao voltar o sinal.`);
       }
     }
 
@@ -1991,7 +2004,7 @@ export default function App() {
   const handleConfirmRework = async () => {
     if (!reworkTask) return;
     if (!reworkReason.trim()) {
-      showToast('⚠️ Informe o motivo técnico da reabertura.');
+      showToast('Informe o motivo técnico da reabertura.');
       return;
     }
     const novoPct = Math.min(99, Math.max(0, Math.round(Number(reworkPct) || 0)));
@@ -2042,7 +2055,7 @@ export default function App() {
       setPendingQueue((prev) => [...prev, { logId, taskId: reworkTask.id, payload, logEntry: newLog }]);
     }
 
-    showToast(`🔄 ${reworkTask.tarefa} reaberta para ${novoPct}%.`);
+    showToast(`${reworkTask.tarefa} reaberta para ${novoPct}%.`);
     setReworkTask(null);
     setReworkReason('');
   };
@@ -2054,7 +2067,7 @@ export default function App() {
       return;
     }
     if (!newDesc.trim()) {
-      showToast('⚠️ Preencha a descrição da atividade.');
+      showToast('Preencha a descrição da atividade.');
       return;
     }
 
@@ -2105,53 +2118,106 @@ export default function App() {
     setNewDesc('');
     setNewHH('');
     setActiveTab('campo');
-    showToast(`✅ Atividade "${novaTarefa.tarefa}" adicionada à lista!`);
+    showToast(`Atividade "${novaTarefa.tarefa}" adicionada à lista!`);
   };
 
-  const handleExportCSV = () => {
-    const header = [
-      'TAREFA', 'AREA', 'MODULO_LOCAL', 'DISCIPLINA', 'EMPRESA', 'DESCRICAO_ATIVIDADE',
-      'PROGRESSO_PCT', 'STATUS', 'PARALELISMO', 'INICIO_PREV', 'TERMINO_PREV',
-      'DURACAO_DIAS', 'QTD_HOMENS', 'HH_PREVISTO', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBSERVACAO'
-    ];
-    const rows = tasks.map((t) => {
+  // Exportação Excel (.xlsx) completa com fallback CSV
+  const handleExportExcel = async () => {
+    const rowsCronograma = tasks.map((t) => {
       const p = Number(t.pct) || 0;
       const status = p >= 100 ? 'CONCLUÍDO' : p > 0 ? 'EM ANDAMENTO' : 'PENDENTE';
       const par = p >= 100 ? 'CONCLUÍDO' : (t.regime || 'SEQUENCIAL');
-      return [
-        `"${t.tarefa}"`, `"${t.area || ''}"`, `"${t.modulo}"`, `"${t.disciplina}"`,
-        `"${t.empresaExecutora || 'Elecnor'}"`, `"${t.descricao}"`,
-        p, status, `"${par}"`, `"${t.inicio}"`, `"${t.termino}"`,
-        t.duracao || 0, t.homens || 0, t.hh || 0, `"${t.equipe || ''}"`,
-        `"${t.atualizadoPor || ''}"`, `"${t.atualizadoEm || ''}"`, `"${t.obs || ''}"`
-      ].join(';');
+      return {
+        'Tarefa': t.tarefa,
+        'Área': t.area || '',
+        'Módulo / Local': t.modulo,
+        'Disciplina': t.disciplina,
+        'Empresa Executora': t.empresaExecutora || 'Elecnor',
+        'Descrição da Atividade': t.descricao,
+        'Progresso (%)': p,
+        'Status': status,
+        'Regime / Paralelismo': par,
+        'Início Previsto': t.inicio,
+        'Término Previsto': t.termino,
+        'Duração (dias)': t.duracao || 0,
+        'Efetivo (H)': t.homens || 0,
+        'HH Previsto': t.hh || 0,
+        'Equipe / Encarregado': t.equipe || '',
+        'Atualizado Por': t.atualizadoPor || '',
+        'Data / Hora': t.atualizadoEm || '',
+        'Observação': t.obs || '',
+      };
     });
-    const csvContent = '\uFEFF' + [header.join(';'), ...rows].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Controle_Mecanica_UTE_Azulao_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    showToast('📊 Planilha CSV da Mecânica exportada!');
+
+    const rowsModulos = modulosBreakdown.map((m) => ({
+      'Módulo / Frente': m.modulo,
+      'Total Atividades': m.total,
+      'Concluídas (100%)': m.concluidas,
+      'Avanço Médio (%)': Number(m.pctMedio.toFixed(1)),
+    }));
+
+    const rowsHistorico = auditLogs.map((l) => ({
+      'Data / Hora Campo': l.fieldTime,
+      'Tipo': l.type,
+      'Tarefa': l.tarefa,
+      'Módulo': l.modulo,
+      'Descrição': l.descricao,
+      'Anterior (%)': l.oldPct,
+      'Atualizado (%)': l.newPct,
+      'Responsável': `${l.user} (${l.role})`,
+      'Status Nuvem': l.synced ? `Sincronizado (${l.cloudTime})` : 'Fila Offline',
+    }));
+
+    const fileName = `Controle_Mecanica_UTE_Azulao_${new Date().toISOString().slice(0, 10)}`;
+    try {
+      const XLSX = await getXLSX();
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rowsCronograma), 'Cronograma_Mecanica');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rowsModulos), 'Resumo_Modulos');
+      XLSX.utils.book_append_sheet(
+        wb,
+        XLSX.utils.json_to_sheet(rowsHistorico.length ? rowsHistorico : [{ Info: 'Sem histórico registrado' }]),
+        'Historico_Campo'
+      );
+      XLSX.writeFile(wb, `${fileName}.xlsx`);
+      showToast('Planilha Excel (.xlsx) da Mecânica exportada com sucesso!');
+    } catch {
+      const headers = Object.keys(rowsCronograma[0]);
+      const csvContent =
+        '\uFEFF' +
+        [headers.join(';'), ...rowsCronograma.map((r) => headers.map((h) => `"${String(r[h] ?? '').replace(/"/g, '""')}"`).join(';'))].join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${fileName}.csv`;
+      a.click();
+      showToast('Planilha CSV da Mecânica exportada!');
+    }
   };
 
+  // ============================================================================
+  // TELA DE LOGIN (CINZA RAL + PRATA METÁLICO + AZUL AÇO)
+  // ============================================================================
   if (!user) {
     return (
-      <div className="min-h-screen bg-slate-900 text-white flex flex-col justify-center p-4">
-        <div className="max-w-md w-full mx-auto bg-slate-800 border border-slate-700 rounded-2xl p-6 shadow-2xl">
+      <div className="min-h-screen bg-[#111418] text-slate-100 flex flex-col justify-center p-4">
+        <div className="max-w-md w-full mx-auto bg-[#1a1f26] border border-slate-600/70 rounded-2xl p-6 shadow-2xl">
           <div className="flex items-center gap-3 mb-4">
-            <div className="w-12 h-12 rounded-xl bg-blue-500/20 border border-blue-400/40 flex items-center justify-center text-blue-400">
-              <Wrench className="w-7 h-7" />
+            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-slate-600 to-slate-800 border border-slate-300/60 flex items-center justify-center text-sky-300 shadow-lg">
+              <Wrench className="w-6 h-6" />
             </div>
             <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-blue-400">UTE Azulão 950 MW • Caldeira HRSG #21</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                UTE Azulão 950 MW • Caldeira HRSG #21
+              </span>
               <h1 className="text-xl font-extrabold text-white">Controle Mecânica</h1>
             </div>
           </div>
 
           <p className="text-xs text-slate-300 mb-5 leading-relaxed">
-            Acompanhamento de atividades de montagem mecânica e fechamento da Caldeira (<strong>{tasks.length} atividades</strong>). Selecione seu perfil:
+            Acompanhamento de atividades de montagem mecânica e fechamento da Caldeira (
+            <strong className="text-sky-300">{tasks.length} atividades</strong>). Selecione seu perfil:
           </p>
 
           <form onSubmit={handleLogin} className="space-y-4">
@@ -2165,13 +2231,13 @@ export default function App() {
                     onClick={() => setLoginRole(r.id)}
                     className={`text-left p-3 rounded-xl border transition ${
                       loginRole === r.id
-                        ? 'bg-blue-500/20 border-blue-400 text-white'
-                        : 'bg-slate-900/60 border-slate-700 text-slate-300 hover:border-slate-500'
+                        ? 'bg-sky-950/70 border-sky-400 text-white shadow-sm'
+                        : 'bg-[#13171d] border-slate-700 text-slate-300 hover:border-slate-500'
                     }`}
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-sm">{r.label}</span>
-                      {loginRole === r.id && <CheckCircle2 className="w-4 h-4 text-blue-400" />}
+                      {loginRole === r.id && <CheckCircle2 className="w-4 h-4 text-sky-400" />}
                     </div>
                     <p className="text-[11px] text-slate-400 mt-0.5">{r.desc}</p>
                   </button>
@@ -2185,7 +2251,7 @@ export default function App() {
                 <select
                   value={loginEquipe}
                   onChange={(e) => setLoginEquipe(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-blue-400"
+                  className="w-full bg-[#13171d] border border-slate-600 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400"
                 >
                   {equipesList.map((f) => (
                     <option key={f} value={f}>{f}</option>
@@ -2203,13 +2269,13 @@ export default function App() {
                 placeholder={loginRole === 'engenheiro' ? 'Ex.: Eng. Ricardo Costa' : 'Digite seu nome'}
                 value={loginName}
                 onChange={(e) => setLoginName(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-400"
+                className="w-full bg-[#13171d] border border-slate-600 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
               />
             </div>
 
             <button
               type="submit"
-              className="w-full bg-blue-500 hover:bg-blue-400 text-slate-950 font-extrabold py-3 rounded-xl text-sm shadow-lg transition flex items-center justify-center gap-2"
+              className="w-full bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white font-extrabold py-3 rounded-xl text-sm shadow-lg transition flex items-center justify-center gap-2 border border-sky-400/40"
             >
               Entrar no Controle Mecânica <ChevronRight className="w-4 h-4" />
             </button>
@@ -2217,7 +2283,7 @@ export default function App() {
 
           <div className="mt-4 pt-3 border-t border-slate-700/80 flex items-center justify-between text-[11px] text-slate-400">
             <span>Banco: {isFirebaseConfigured ? 'Nuvem Conectada' : 'Local + Fila Offline'}</span>
-            <span>Versão 6.0 • 66 Atividades (14/12)</span>
+            <span>Versão 6.0 • {tasks.length} Atividades</span>
           </div>
         </div>
       </div>
@@ -2225,88 +2291,118 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 pb-24 flex flex-col">
-      <header className="bg-slate-900 text-white sticky top-0 z-30 shadow-md">
-        <div className="max-w-5xl mx-auto px-3 py-2.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-blue-500 text-slate-950 flex items-center justify-center font-black text-xs shrink-0">
+    <div className="min-h-screen bg-[#111418] text-slate-100 pb-24 flex flex-col">
+      {/* HEADER CINZA RAL + PRATEADO + AZUL AÇO */}
+      <header className="bg-[#1a1f26]/95 backdrop-blur text-white sticky top-0 z-30 shadow-lg border-b border-slate-700/80">
+        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-600 to-slate-800 border border-slate-300/60 text-sky-300 flex items-center justify-center font-black text-xs shrink-0 shadow">
               MEC
             </div>
-            <div className="truncate">
-              <div className="flex items-center gap-1.5">
-                <span className="font-bold text-sm truncate">{user.name}</span>
-                <span className="text-[10px] bg-slate-800 border border-slate-700 text-blue-400 px-1.5 py-0.5 rounded font-semibold shrink-0">
-                  {user.roleLabel}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-extrabold text-sm sm:text-base text-white truncate">
+                  Montagem Mecânica & Caldeira HRSG
+                </span>
+                <span className="text-[10px] bg-sky-950/90 border border-sky-500/40 text-sky-300 px-2 py-0.5 rounded-full font-bold shrink-0">
+                  {user.name} • {user.roleLabel}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 truncate">
-                Mecânica Caldeira • {kpis.concluidas}/{kpis.total} concluídas ({kpis.mediaGeral.toFixed(1)}%)
+              <p className="text-xs text-slate-300 truncate">
+                Caldeira HRSG #21 • <strong className="text-sky-300">{kpis.concluidas}/{kpis.total}</strong> concluídas (
+                <strong className="text-white">{kpis.mediaGeral.toFixed(1)}%</strong> • Ponderado HH:{' '}
+                <strong className="text-sky-300">{kpis.pctPonderadoHH.toFixed(1)}%</strong>)
               </p>
             </div>
           </div>
 
-          <button
-            onClick={handleLogout}
-            className="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded-lg border border-slate-700 shrink-0"
-          >
-            Trocar Perfil
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => setSimulatedOffline((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border flex items-center gap-1.5 transition ${
+                effectiveOnline
+                  ? 'bg-sky-950/80 border-sky-500/40 text-sky-300'
+                  : 'bg-slate-800 border-slate-300 text-slate-100'
+              }`}
+              title="Alternar modo online/offline"
+            >
+              {effectiveOnline ? <Wifi className="w-3.5 h-3.5 text-sky-400" /> : <WifiOff className="w-3.5 h-3.5 text-slate-300" />}
+              <span className="hidden sm:inline">
+                {effectiveOnline
+                  ? pendingQueue.length > 0
+                    ? `Sincronizando (${pendingQueue.length})...`
+                    : isFirebaseConfigured
+                    ? 'Online • Tempo Real'
+                    : 'Online • Local'
+                  : `Offline (${pendingQueue.length})`}
+              </span>
+            </button>
+
+            <button
+              onClick={handleLogout}
+              className="text-xs bg-[#262d37] hover:bg-slate-700 text-slate-200 font-semibold px-3 py-1.5 rounded-lg border border-slate-600 transition"
+            >
+              Trocar Perfil
+            </button>
+          </div>
         </div>
 
-        <div
-          className={`px-3 py-1.5 text-xs font-semibold flex items-center justify-between ${
-            effectiveOnline
-              ? 'bg-emerald-950/90 text-emerald-300 border-t border-emerald-800/60'
-              : 'bg-amber-600 text-slate-950'
-          }`}
-        >
-          <div className="flex items-center gap-1.5">
-            {effectiveOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-            <span>
-              {effectiveOnline
-                ? pendingQueue.length > 0
-                  ? `SINCRONIZANDO (${pendingQueue.length} pendentes)...`
-                  : isFirebaseConfigured
-                  ? 'ONLINE • SINCRONIZADO EM TEMPO REAL'
-                  : 'ONLINE • MODO LOCAL'
-                : `OFFLINE (SEM SINAL) • ${pendingQueue.length} APONTAMENTO(S) NA FILA`}
-            </span>
-          </div>
-
-          <button
-            onClick={() => setSimulatedOffline((v) => !v)}
-            className={`text-[10px] px-2 py-0.5 rounded font-bold underline ${
-              effectiveOnline ? 'bg-emerald-900/80 text-emerald-200' : 'bg-slate-900 text-amber-300'
-            }`}
-          >
-            {simulatedOffline ? 'Restaurar Sinal' : 'Simular Sem Sinal'}
-          </button>
+        {/* NAVIGATION TABS (DESKTOP + TABLET) */}
+        <div className="max-w-6xl mx-auto px-4 hidden sm:flex gap-1 overflow-x-auto border-t border-slate-800">
+          {[
+            { id: 'campo', label: `Atividades Campo (${kpis.total})`, icon: Wrench },
+            { id: 'painel', label: 'Painel / PCP — Visão Geral & KPIs', icon: BarChart3 },
+            { id: 'nova', label: '+ Nova Atividade', icon: Plus },
+            { id: 'retrabalho', label: 'Reabrir / Retrabalho', icon: RotateCcw },
+            { id: 'app', label: 'Equipes & App', icon: Users },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 whitespace-nowrap transition ${
+                  active
+                    ? 'border-sky-400 text-white bg-sky-500/10'
+                    : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+                }`}
+              >
+                <Icon className={`w-4 h-4 ${active ? 'text-sky-400' : ''}`} />
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
       </header>
 
+      {/* TOAST */}
       {toastMsg && (
-        <div className="fixed top-24 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-xl border border-blue-400/50 max-w-[92vw] text-center">
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-[#1f2630] text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-2xl border border-sky-400/60 max-w-[92vw] text-center">
           {toastMsg}
         </div>
       )}
 
+      {/* BANNER DE ATIVIDADE CONCLUÍDA 100% (PALETA PRATA / AZUL AÇO) */}
       {completedBanner && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white max-w-sm w-full rounded-3xl p-6 text-center shadow-2xl border-2 border-emerald-500 space-y-4">
-            <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#1a1f26] max-w-sm w-full rounded-3xl p-6 text-center shadow-2xl border-2 border-sky-400 space-y-4">
+            <div className="w-16 h-16 rounded-full bg-sky-950 border border-sky-400/50 text-sky-300 flex items-center justify-center mx-auto">
               <Award className="w-9 h-9" />
             </div>
             <div>
-              <span className="inline-block text-xs font-black uppercase tracking-wider bg-emerald-600 text-white px-3 py-1 rounded-full">
-                ✔ ATIVIDADE CONCLUÍDA (100%)
+              <span className="inline-block text-xs font-black uppercase tracking-wider bg-sky-600 text-white px-3 py-1 rounded-full">
+                ATIVIDADE CONCLUÍDA (100%)
               </span>
-              <h3 className="font-black text-base text-slate-900 mt-3">{completedBanner.tarefa} • {completedBanner.modulo}</h3>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed">{completedBanner.descricao}</p>
-              <p className="text-[11px] text-emerald-700 font-bold mt-2">Finalizada por: {completedBanner.usuario}</p>
+              <h3 className="font-black text-base text-white mt-3">
+                {completedBanner.tarefa} • {completedBanner.modulo}
+              </h3>
+              <p className="text-xs text-slate-300 mt-1 leading-relaxed">{completedBanner.descricao}</p>
+              <p className="text-[11px] text-sky-300 font-bold mt-2">Finalizada por: {completedBanner.usuario}</p>
             </div>
             <button
               onClick={() => setCompletedBanner(null)}
-              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm shadow-md"
+              className="w-full py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-sm shadow-md"
             >
               Continuar Apontamentos
             </button>
@@ -2314,261 +2410,342 @@ export default function App() {
         </div>
       )}
 
-      <main className="max-w-5xl w-full mx-auto px-3 pt-3 flex-1">
+      <main className="max-w-6xl w-full mx-auto px-4 pt-4 flex-1">
+        {/* ===================================================================== */}
+        {/* ABA 1: ATIVIDADES DE CAMPO + SIDEBAR DE ÚLTIMOS LANÇAMENTOS DO TURNO  */}
+        {/* ===================================================================== */}
         {activeTab === 'campo' && (
-          <div className="space-y-3">
-            <div className="bg-white p-3 rounded-2xl shadow-sm border border-slate-200 space-y-2.5">
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Buscar por número da tarefa (ex: 31A, 31B), módulo ou descrição..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-blue-500"
-                />
-              </div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {/* COLUNA ESQUERDA (2/3): BUSCA, FILTROS E LISTA DE ATIVIDADES */}
+            <div className="lg:col-span-2 space-y-3.5">
+              <div className="bg-[#1a1f26] p-3.5 rounded-2xl shadow-md border border-slate-700/80 space-y-3">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Buscar por número da tarefa (ex: 31A, 31B), módulo ou descrição..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full pl-10 pr-3 py-2.5 bg-[#111418] border border-slate-600 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
 
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { id: 'TODOS', label: `Todas (${kpis.total})` },
-                  { id: 'PENDENTES', label: `Pendentes (${kpis.naoIniciadas + kpis.emAndamento})` },
-                  { id: 'ANDAMENTO', label: `Em Andamento (${kpis.emAndamento})` },
-                  { id: 'CONCLUIDOS', label: `Concluídas (${kpis.concluidas})` },
-                ].map((st) => (
-                  <button
-                    key={st.id}
-                    onClick={() => setFilterStatus(st.id)}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
-                      filterStatus === st.id
-                        ? 'bg-slate-900 text-blue-400'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    {st.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <select
-                  value={filterArea}
-                  onChange={(e) => setFilterArea(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700"
-                >
-                  <option value="TODAS">Área: Todas ({kpis.total})</option>
-                  <option value="INTERNO">INTERNO • Meta 08/01 ({kpis.internoTotal})</option>
-                  <option value="EXTERNO">EXTERNO / Estrutura ({kpis.total - kpis.internoTotal})</option>
-                </select>
-
-                <select
-                  value={filterModulo}
-                  onChange={(e) => setFilterModulo(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700"
-                >
-                  {uniqueModulos.map((m) => (
-                    <option key={m} value={m}>{m === 'TODOS' ? 'Módulo / Local: Todos' : m}</option>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'TODOS', label: `Todas (${kpis.total})` },
+                    { id: 'PENDENTES', label: `Pendentes (${kpis.naoIniciadas + kpis.emAndamento})` },
+                    { id: 'ANDAMENTO', label: `Em Andamento (${kpis.emAndamento})` },
+                    { id: 'CONCLUIDOS', label: `Concluídas (${kpis.concluidas})` },
+                  ].map((st) => (
+                    <button
+                      key={st.id}
+                      onClick={() => setFilterStatus(st.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                        filterStatus === st.id
+                          ? 'bg-sky-600 text-white shadow-xs'
+                          : 'bg-[#111418] text-slate-300 border border-slate-700 hover:border-slate-500'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
                   ))}
-                </select>
+                </div>
 
-                <select
-                  value={filterDisciplina}
-                  onChange={(e) => setFilterDisciplina(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700"
-                >
-                  {uniqueDisciplinas.map((d) => (
-                    <option key={d} value={d}>{d === 'TODAS' ? 'Disciplina: Todas' : d}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between px-1 text-xs text-slate-500 font-medium">
-              <span>Mostrando {filteredTasks.length} atividade(s)</span>
-              <span className="text-emerald-700 font-bold">{kpis.concluidas} concluída(s)</span>
-            </div>
-
-            <div className="space-y-2.5">
-              {filteredTasks.map((task) => {
-                const p = Number(task.pct) || 0;
-                const isDone = p >= 100;
-                return (
-                  <div
-                    key={task.id}
-                    onClick={() => openTaskModal(task)}
-                    className={`bg-white rounded-2xl p-3.5 shadow-sm border transition cursor-pointer active:scale-[0.99] ${
-                      isDone
-                        ? 'border-emerald-400 bg-emerald-50/40'
-                        : p > 0
-                        ? 'border-blue-300'
-                        : 'border-slate-200 hover:border-slate-400'
-                    }`}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <select
+                    value={filterArea}
+                    onChange={(e) => setFilterArea(e.target.value)}
+                    className="bg-[#111418] border border-slate-700 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-200"
                   >
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
-                          <span className="text-[10px] font-black px-2 py-0.5 rounded bg-slate-900 text-white">
-                            {task.tarefa}
-                          </span>
-                          {task.area === 'INTERNO' && (
-                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">
-                              INTERNO • 08/01
+                    <option value="TODAS">Área: Todas ({kpis.total})</option>
+                    <option value="INTERNO">INTERNO • Meta 08/01 ({kpis.internoTotal})</option>
+                    <option value="EXTERNO">EXTERNO / Estrutura ({kpis.total - kpis.internoTotal})</option>
+                  </select>
+
+                  <select
+                    value={filterModulo}
+                    onChange={(e) => setFilterModulo(e.target.value)}
+                    className="bg-[#111418] border border-slate-700 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-200"
+                  >
+                    {uniqueModulos.map((m) => (
+                      <option key={m} value={m}>{m === 'TODOS' ? 'Módulo / Local: Todos' : m}</option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={filterDisciplina}
+                    onChange={(e) => setFilterDisciplina(e.target.value)}
+                    className="bg-[#111418] border border-slate-700 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-200"
+                  >
+                    {uniqueDisciplinas.map((d) => (
+                      <option key={d} value={d}>{d === 'TODAS' ? 'Disciplina: Todas' : d}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between px-1 text-xs text-slate-400 font-medium">
+                <span>Mostrando {filteredTasks.length} atividade(s)</span>
+                <span className="text-sky-300 font-bold">{kpis.concluidas} concluída(s)</span>
+              </div>
+
+              <div className="space-y-2.5">
+                {filteredTasks.map((task) => {
+                  const p = Number(task.pct) || 0;
+                  const isDone = p >= 100;
+                  return (
+                    <div
+                      key={task.id}
+                      onClick={() => openTaskModal(task)}
+                      className={`bg-[#1a1f26] rounded-2xl p-4 shadow-sm border transition cursor-pointer active:scale-[0.99] ${
+                        isDone
+                          ? 'border-slate-300/70 bg-[#1f2630]'
+                          : p > 0
+                          ? 'border-sky-500/60'
+                          : 'border-slate-700/80 hover:border-slate-500'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded bg-slate-200 text-slate-950">
+                              {task.tarefa}
                             </span>
-                          )}
-                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-blue-100 text-blue-800">
-                            {task.modulo}
-                          </span>
+                            {task.area === 'INTERNO' && (
+                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-500/40">
+                                INTERNO • 08/01
+                              </span>
+                            )}
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-600">
+                              {task.modulo}
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                                task.terceirizada
+                                  ? 'bg-slate-700 text-slate-100 border border-slate-500'
+                                  : String(task.disciplina).includes('ISOLAMENTO')
+                                  ? 'bg-slate-800 text-sky-300 border border-sky-500/30'
+                                  : 'bg-[#111418] text-slate-300 border border-slate-700'
+                              }`}
+                            >
+                              {task.disciplina}
+                            </span>
+                            {isDone ? (
+                              <span className="text-[10px] font-black px-2 py-0.5 rounded bg-slate-200 text-slate-950 flex items-center gap-1">
+                                <CheckCircle2 className="w-3 h-3 text-sky-700" /> CONCLUÍDO
+                              </span>
+                            ) : task.regime && String(task.regime).startsWith('PARALELA') ? (
+                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-sky-950/80 text-sky-300 border border-sky-500/30">
+                                {task.regime}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-slate-700 text-slate-200">
+                                SEQUENCIAL
+                              </span>
+                            )}
+                          </div>
+
+                          <h3 className="font-bold text-sm text-white leading-snug">{task.descricao}</h3>
+
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400 mt-1.5">
+                            <span>
+                              Previsto: <strong className="text-slate-200">{task.inicio}</strong> até{' '}
+                              <strong className="text-slate-200">{task.termino}</strong>
+                            </span>
+                            {task.homens > 0 && (
+                              <span>
+                                Efetivo: <strong className="text-slate-200">{task.homens}H</strong>
+                                {task.terceirizada ? ' (JK Terceiros)' : ''}
+                              </span>
+                            )}
+                            {task.predecessora && task.predecessora !== '-' && (
+                              <span>
+                                Pred.: <strong className="text-slate-200">{task.predecessora}</strong>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
                           <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                              task.terceirizada
-                                ? 'bg-slate-200 text-slate-800 border border-slate-300'
-                                : String(task.disciplina).includes('ISOLAMENTO')
-                                ? 'bg-amber-100 text-amber-900'
-                                : 'bg-slate-100 text-slate-600'
+                            className={`inline-block text-sm font-black px-3 py-1 rounded-xl ${
+                              isDone
+                                ? 'bg-slate-200 text-slate-950'
+                                : p > 0
+                                ? 'bg-sky-600 text-white'
+                                : 'bg-[#111418] text-slate-300 border border-slate-700'
                             }`}
                           >
-                            {task.disciplina}
+                            {p}%
                           </span>
-                          {isDone ? (
-                            <span className="text-[10px] font-black px-2 py-0.5 rounded bg-emerald-600 text-white flex items-center gap-1">
-                              <CheckCircle2 className="w-3 h-3" /> CONCLUÍDO
-                            </span>
-                          ) : task.regime && String(task.regime).startsWith('PARALELA') ? (
-                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                              {task.regime}
-                            </span>
-                          ) : (
-                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-blue-600 text-white">
-                              SEQUENCIAL
-                            </span>
-                          )}
-                        </div>
-
-                        <h3 className="font-bold text-sm text-slate-900 leading-snug">
-                          {task.descricao}
-                        </h3>
-
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 mt-1.5">
-                          <span>Previsto: <strong>{task.inicio}</strong> até <strong>{task.termino}</strong></span>
-                          {task.homens > 0 && (
-                            <span>
-                              Efetivo: <strong>{task.homens}H</strong>
-                              {task.terceirizada ? ' (JK Terceiros)' : ''}
-                            </span>
-                          )}
-                          {task.predecessora && task.predecessora !== '-' && (
-                            <span>Pred.: <strong>{task.predecessora}</strong></span>
+                          {task.hh > 0 && (
+                            <div className="text-[10px] font-semibold text-slate-400 mt-1">{task.hh} HH</div>
                           )}
                         </div>
                       </div>
 
-                      <div className="text-right shrink-0">
+                      <div className="w-full h-2 bg-[#111418] rounded-full overflow-hidden mt-3">
+                        <div
+                          className={`h-full transition-all ${isDone ? 'bg-slate-200' : 'bg-sky-500'}`}
+                          style={{ width: `${Math.min(100, p)}%` }}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] text-slate-400 mt-2">
+                        <span>{task.equipe ? `Equipe: ${task.equipe}` : 'Toque para lançar avanço (%)'}</span>
+                        <span>{task.atualizadoEm}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {filteredTasks.length === 0 && (
+                  <div className="bg-[#1a1f26] rounded-2xl p-8 text-center border border-slate-700">
+                    <p className="text-sm font-bold text-slate-200">Nenhuma atividade encontrada com esse filtro.</p>
+                    <button
+                      onClick={() => {
+                        setSearchQuery('');
+                        setFilterArea('TODAS');
+                        setFilterModulo('TODOS');
+                        setFilterDisciplina('TODAS');
+                        setFilterStatus('TODOS');
+                      }}
+                      className="mt-3 text-xs font-bold text-sky-400 underline"
+                    >
+                      Mostrar todas as atividades
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* COLUNA DIREITA (1/3): ÚLTIMOS LANÇAMENTOS DO TURNO */}
+            <div className="bg-[#1a1f26] border border-slate-700/80 rounded-2xl p-4 space-y-3 h-fit lg:sticky lg:top-28">
+              <div className="flex items-center justify-between border-b border-slate-700/80 pb-2.5">
+                <div>
+                  <h3 className="text-sm font-extrabold text-white flex items-center gap-1.5">
+                    <History className="w-4 h-4 text-sky-400" />
+                    Últimos Lançamentos do Turno
+                  </h3>
+                  <p className="text-[11px] text-slate-400">Acompanhamento ao vivo das frentes</p>
+                </div>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-500/40">
+                  {auditLogs.length} reg.
+                </span>
+              </div>
+
+              {auditLogs.length === 0 ? (
+                <div className="text-center py-8 px-2 text-xs text-slate-400">
+                  Nenhuma atualização recente nesta sessão. Todo lançamento feito em campo aparece aqui automaticamente.
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-[620px] overflow-y-auto pr-1">
+                  {auditLogs.slice(0, 15).map((log) => (
+                    <div key={log.id} className="p-3 rounded-xl bg-[#111418] border border-slate-700/80 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2">
                         <span
-                          className={`inline-block text-sm font-black px-2.5 py-1 rounded-xl ${
-                            isDone
-                              ? 'bg-emerald-600 text-white'
-                              : p > 0
-                              ? 'bg-blue-600 text-white'
-                              : 'bg-slate-100 text-slate-700'
+                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded ${
+                            log.type === 'CONCLUÍDO'
+                              ? 'bg-slate-200 text-slate-950'
+                              : log.type === 'REABERTURA'
+                              ? 'bg-red-950 text-red-300 border border-red-500/40'
+                              : 'bg-sky-950 text-sky-300 border border-sky-500/40'
                           }`}
                         >
-                          {p}%
+                          {log.type}
                         </span>
-                        {task.hh > 0 && (
-                          <div className="text-[10px] font-semibold text-slate-400 mt-1">{task.hh} HH</div>
-                        )}
+                        <span className="text-[10px] text-slate-400 font-mono">{log.fieldTime}</span>
+                      </div>
+                      <div className="font-bold text-white">
+                        {log.tarefa} • <span className="text-sky-300">{log.modulo}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-300 line-clamp-2">{log.descricao}</p>
+                      <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-800">
+                        <span className="text-slate-400 truncate max-w-[60%]">Por: <strong className="text-slate-200">{log.user}</strong></span>
+                        <span className="font-black text-sky-300">{log.oldPct}% → {log.newPct}%</span>
                       </div>
                     </div>
-
-                    <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden mt-2.5">
-                      <div
-                        className={`h-full transition-all ${isDone ? 'bg-emerald-500' : 'bg-blue-600'}`}
-                        style={{ width: `${Math.min(100, p)}%` }}
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 mt-2">
-                      <span>{task.equipe ? `Equipe: ${task.equipe}` : 'Toque para lançar avanço (%)'}</span>
-                      <span>{task.atualizadoEm}</span>
-                    </div>
-                  </div>
-                );
-              })}
-
-              {filteredTasks.length === 0 && (
-                <div className="bg-white rounded-2xl p-8 text-center border border-slate-200">
-                  <p className="text-sm font-bold text-slate-700">Nenhuma atividade encontrada com esse filtro.</p>
-                  <button
-                    onClick={() => {
-                      setSearchQuery('');
-                      setFilterArea('TODAS');
-                      setFilterModulo('TODOS');
-                      setFilterDisciplina('TODAS');
-                      setFilterStatus('TODOS');
-                    }}
-                    className="mt-3 text-xs font-bold text-blue-600 underline"
-                  >
-                    Mostrar todas as atividades
-                  </button>
+                  ))}
                 </div>
               )}
             </div>
           </div>
         )}
 
+        {/* ===================================================================== */}
+        {/* ABA 2: PAINEL / PCP — VISÃO GERAL & KPIS (CINZA RAL + PRATA + AZUL)   */}
+        {/* ===================================================================== */}
         {activeTab === 'painel' && (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-                <span className="text-[11px] font-semibold text-slate-500">Meta Interno (08/01)</span>
-                <p className="text-xl font-black text-indigo-700 mt-0.5">{kpis.internoConcluidas}/{kpis.internoTotal}</p>
-                <span className="text-[10px] text-slate-400">Total Geral: {kpis.total} tarefas</span>
-              </div>
-              <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-                <span className="text-[11px] font-semibold text-slate-500">Concluídas (100%)</span>
-                <p className="text-xl font-black text-emerald-600 mt-0.5">{kpis.concluidas}</p>
-                <span className="text-[10px] font-bold text-emerald-700">
-                  {kpis.total > 0 ? ((kpis.concluidas / kpis.total) * 100).toFixed(1) : 0}% das tarefas
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="bg-[#1a1f26] p-4 rounded-2xl border border-slate-700/80 shadow-sm">
+                <span className="text-[11px] font-bold uppercase text-slate-400">Meta Interno (08/01)</span>
+                <p className="text-2xl font-black text-white mt-1">
+                  {kpis.internoConcluidas} <span className="text-sm font-normal text-slate-400">/ {kpis.internoTotal}</span>
+                </p>
+                <span className="text-xs text-sky-300 font-semibold block mt-1">
+                  Total Geral: {kpis.total} tarefas
                 </span>
               </div>
-              <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-                <span className="text-[11px] font-semibold text-slate-500">HH Próprio Elecnor</span>
-                <p className="text-xl font-black text-blue-600 mt-0.5">{Math.round(kpis.execHH)} / {Math.round(kpis.totalHH)}</p>
-                <span className="text-[10px] text-slate-400">JK Terceiros: {Math.round(kpis.jkHH)} HH (fora)</span>
+
+              <div className="bg-[#1a1f26] p-4 rounded-2xl border border-slate-700/80 shadow-sm">
+                <span className="text-[11px] font-bold uppercase text-slate-400">Concluídas (100%)</span>
+                <p className="text-2xl font-black text-sky-300 mt-1">{kpis.concluidas}</p>
+                <span className="text-xs font-bold text-slate-300 block mt-1">
+                  {kpis.total > 0 ? ((kpis.concluidas / kpis.total) * 100).toFixed(1) : 0}% das atividades
+                </span>
               </div>
-              <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-                <span className="text-[11px] font-semibold text-slate-500">Avanço Ponderado HH</span>
-                <p className="text-xl font-black text-slate-900 mt-0.5">{kpis.pctPonderadoHH.toFixed(1)}%</p>
-                <span className="text-[10px] text-slate-400">Média simples: {kpis.mediaGeral.toFixed(1)}%</span>
+
+              <div className="bg-[#1a1f26] p-4 rounded-2xl border border-slate-700/80 shadow-sm">
+                <span className="text-[11px] font-bold uppercase text-slate-400">HH Próprio Elecnor</span>
+                <p className="text-2xl font-black text-white mt-1">
+                  {Math.round(kpis.execHH)} <span className="text-sm font-normal text-slate-400">/ {Math.round(kpis.totalHH)}</span>
+                </p>
+                <span className="text-xs text-slate-400 block mt-1">
+                  JK Terceiros: {Math.round(kpis.jkHH)} HH (fora)
+                </span>
+              </div>
+
+              <div className="bg-[#1a1f26] p-4 rounded-2xl border border-slate-700/80 shadow-sm">
+                <span className="text-[11px] font-bold uppercase text-slate-400">Avanço Ponderado HH</span>
+                <p className="text-2xl font-black text-sky-400 mt-1">{kpis.pctPonderadoHH.toFixed(1)}%</p>
+                <span className="text-xs text-slate-300 block mt-1">
+                  Média simples: {kpis.mediaGeral.toFixed(1)}%
+                </span>
               </div>
             </div>
 
-            <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2">
+            <div className="bg-[#1a1f26] p-4 rounded-2xl border border-slate-700/80 shadow-sm flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-extrabold text-sm text-slate-900">Exportar Cronograma Atualizado (Excel)</h3>
-                <p className="text-xs text-slate-500">Baixe todas as atividades com percentuais atualizados, status e responsáveis.</p>
+                <h3 className="font-extrabold text-sm text-white flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4 text-sky-400" />
+                  Exportar Cronograma Atualizado (.xlsx)
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Baixe planilha Excel multi-abas com cronograma atualizado, resumo por módulos e histórico de campo.
+                </p>
               </div>
               <button
-                onClick={handleExportCSV}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm"
+                onClick={handleExportExcel}
+                className="bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white font-extrabold text-xs px-4 py-2.5 rounded-xl flex items-center gap-1.5 shadow border border-sky-400/40"
               >
-                <Download className="w-4 h-4" /> Baixar Planilha CSV
+                <Download className="w-4 h-4" /> Baixar Planilha Excel (.xlsx)
               </button>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-              <h3 className="font-extrabold text-sm text-slate-900">Avanço por Módulo / Frente da Caldeira</h3>
+            <div className="bg-[#1a1f26] p-5 rounded-2xl border border-slate-700/80 shadow-sm space-y-3.5">
+              <h3 className="font-extrabold text-sm text-white">Avanço por Módulo / Frente da Caldeira</h3>
               {modulosBreakdown.map((m) => (
-                <div key={m.modulo} className="space-y-1">
+                <div key={m.modulo} className="space-y-1.5">
                   <div className="flex justify-between text-xs">
-                    <span className="font-bold text-slate-800">{m.modulo}</span>
-                    <span className="font-extrabold text-slate-900">
+                    <span className="font-bold text-slate-200">{m.modulo}</span>
+                    <span className="font-extrabold text-sky-300 font-mono">
                       {m.pctMedio.toFixed(1)}% ({m.concluidas}/{m.total} concluídas)
                     </span>
                   </div>
-                  <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div className="w-full h-2.5 bg-[#111418] rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-blue-600 rounded-full"
+                      className="h-full bg-gradient-to-r from-slate-300 to-sky-500 rounded-full transition-all duration-500"
                       style={{ width: `${Math.min(100, m.pctMedio)}%` }}
                     />
                   </div>
@@ -2576,9 +2753,9 @@ export default function App() {
               ))}
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="font-extrabold text-sm text-slate-900">Histórico de Atualizações em Campo</h3>
+            <div className="bg-[#1a1f26] p-5 rounded-2xl border border-slate-700/80 shadow-sm">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="font-extrabold text-sm text-white">Histórico Completo de Atualizações em Campo</h3>
                 <span className="text-[11px] font-bold text-slate-400">{auditLogs.length} registros</span>
               </div>
               {auditLogs.length === 0 ? (
@@ -2586,32 +2763,38 @@ export default function App() {
                   Nenhuma atualização registrada ainda. Todo lançamento feito em campo fica salvo aqui!
                 </p>
               ) : (
-                <div className="space-y-2 max-h-80 overflow-y-auto">
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                   {auditLogs.map((log) => (
-                    <div key={log.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs flex items-start justify-between gap-2">
+                    <div
+                      key={log.id}
+                      className="p-3 rounded-xl bg-[#111418] border border-slate-700/80 text-xs flex items-start justify-between gap-2"
+                    >
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded ${
                               log.type === 'CONCLUÍDO'
-                                ? 'bg-emerald-600 text-white'
+                                ? 'bg-slate-200 text-slate-950'
                                 : log.type === 'REABERTURA'
-                                ? 'bg-red-100 text-red-700'
-                                : 'bg-blue-100 text-blue-800'
+                                ? 'bg-red-950 text-red-300 border border-red-500/40'
+                                : 'bg-sky-950 text-sky-300 border border-sky-500/40'
                             }`}
                           >
                             {log.type}
                           </span>
-                          <span className="font-bold text-slate-900">{log.tarefa} • {log.modulo}</span>
+                          <span className="font-bold text-white">
+                            {log.tarefa} • {log.modulo}
+                          </span>
                         </div>
-                        <p className="text-[11px] text-slate-700 truncate mt-0.5">{log.descricao}</p>
-                        <p className="text-[10px] text-slate-500 mt-0.5">
-                          Por <strong>{log.user}</strong> • {log.oldPct}% → <strong>{log.newPct}%</strong>
+                        <p className="text-[11px] text-slate-300 truncate mt-1">{log.descricao}</p>
+                        <p className="text-[10px] text-slate-400 mt-0.5">
+                          Por <strong className="text-slate-200">{log.user}</strong> • {log.oldPct}% →{' '}
+                          <strong className="text-sky-300">{log.newPct}%</strong>
                         </p>
                       </div>
-                      <div className="text-right shrink-0 text-[10px] text-slate-500">
+                      <div className="text-right shrink-0 text-[10px] text-slate-400">
                         <div>{log.fieldTime}</div>
-                        <div className={log.synced ? 'text-emerald-600 font-bold' : 'text-amber-600 font-bold'}>
+                        <div className={log.synced ? 'text-sky-400 font-bold' : 'text-slate-300 font-bold'}>
                           {log.synced ? `Nuvem: ${log.cloudTime}` : 'Fila Offline'}
                         </div>
                       </div>
@@ -2623,29 +2806,32 @@ export default function App() {
           </div>
         )}
 
+        {/* ===================================================================== */}
+        {/* ABA 3: CADASTRAR NOVA ATIVIDADE                                       */}
+        {/* ===================================================================== */}
         {activeTab === 'nova' && (
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div className="bg-[#1a1f26] p-5 rounded-2xl border border-slate-700/80 shadow-sm space-y-4 max-w-2xl mx-auto">
             <div>
-              <h2 className="font-extrabold text-base text-slate-900">Cadastrar Nova Atividade no Cronograma</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <h2 className="font-extrabold text-base text-white">Cadastrar Nova Atividade no Cronograma</h2>
+              <p className="text-xs text-slate-400 mt-0.5">
                 Adicione novas frentes, pendências de punch list ou solicitações da GE Vernova diretamente pelo celular.
               </p>
             </div>
 
             {!user?.podeCadastrar ? (
-              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
+              <div className="p-4 rounded-xl bg-slate-900 border border-slate-600 text-xs text-slate-300 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-sky-400 shrink-0" />
                 <span>Somente Supervisor, Coordenador, Planejamento ou Engenheiro podem cadastrar novas atividades.</span>
               </div>
             ) : (
               <form onSubmit={handleAddNewTask} className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Módulo / Local</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">Módulo / Local</label>
                     <select
                       value={newMod}
                       onChange={(e) => setNewMod(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold"
+                      className="w-full bg-[#111418] border border-slate-600 rounded-xl px-3 py-2.5 text-xs font-semibold text-white"
                     >
                       <option value="Mod. 1">Mod. 1</option>
                       <option value="Mod. 2">Mod. 2</option>
@@ -2659,11 +2845,11 @@ export default function App() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Disciplina</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">Disciplina</label>
                     <select
                       value={newDisc}
                       onChange={(e) => setNewDisc(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-semibold"
+                      className="w-full bg-[#111418] border border-slate-600 rounded-xl px-3 py-2.5 text-xs font-semibold text-white"
                     >
                       <option value="MECÂNICA">MECÂNICA</option>
                       <option value="ISOLAMENTO/ELECNOR">ISOLAMENTO/ELECNOR</option>
@@ -2675,52 +2861,52 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Descrição da Atividade *</label>
+                  <label className="block text-xs font-bold text-slate-300 mb-1">Descrição da Atividade *</label>
                   <textarea
                     rows={3}
                     placeholder="Ex.: AJUSTE E SOLDAGEM DOS SUPORTES DA LINHA DE VAPOR MÓDULO 2"
                     value={newDesc}
                     onChange={(e) => setNewDesc(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"
+                    className="w-full bg-[#111418] border border-slate-600 rounded-xl px-3 py-2 text-xs text-white"
                   />
                 </div>
 
                 <div className="grid grid-cols-3 gap-2">
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Início Prev.</label>
+                    <label className="block text-[11px] font-bold text-slate-300 mb-1">Início Prev.</label>
                     <input
                       type="text"
                       placeholder="DD/MM/AAAA"
                       value={newInicio}
                       onChange={(e) => setNewInicio(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs"
+                      className="w-full bg-[#111418] border border-slate-600 rounded-xl px-2.5 py-2 text-xs text-white"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Término Prev.</label>
+                    <label className="block text-[11px] font-bold text-slate-300 mb-1">Término Prev.</label>
                     <input
                       type="text"
                       placeholder="DD/MM/AAAA"
                       value={newTermino}
                       onChange={(e) => setNewTermino(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs"
+                      className="w-full bg-[#111418] border border-slate-600 rounded-xl px-2.5 py-2 text-xs text-white"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">HH Previsto</label>
+                    <label className="block text-[11px] font-bold text-slate-300 mb-1">HH Previsto</label>
                     <input
                       type="number"
                       placeholder="Ex.: 81"
                       value={newHH}
                       onChange={(e) => setNewHH(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs"
+                      className="w-full bg-[#111418] border border-slate-600 rounded-xl px-2.5 py-2 text-xs text-white"
                     />
                   </div>
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-1.5"
+                  className="w-full py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-1.5"
                 >
                   <Plus className="w-4 h-4" /> Adicionar Atividade à Lista
                 </button>
@@ -2729,11 +2915,14 @@ export default function App() {
           </div>
         )}
 
+        {/* ===================================================================== */}
+        {/* ABA 4: REABERTURA / RETRABALHO                                        */}
+        {/* ===================================================================== */}
         {activeTab === 'retrabalho' && (
           <div className="space-y-3">
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-              <h2 className="font-extrabold text-base text-slate-900">Reabertura de Atividade Concluída ou Avançada</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+            <div className="bg-[#1a1f26] p-4 rounded-2xl border border-slate-700/80 shadow-sm">
+              <h2 className="font-extrabold text-base text-white">Reabertura de Atividade Concluída ou Avançada</h2>
+              <p className="text-xs text-slate-400 mt-0.5">
                 Caso alguma atividade marcada como concluída precise de retrabalho ou inspeção adicional, reabra com justificativa registrada.
               </p>
             </div>
@@ -2742,11 +2931,18 @@ export default function App() {
               {tasks
                 .filter((t) => (Number(t.pct) || 0) > 0)
                 .map((t) => (
-                  <div key={t.id} className="bg-white p-3.5 rounded-2xl border border-slate-200 flex items-center justify-between gap-2">
+                  <div
+                    key={t.id}
+                    className="bg-[#1a1f26] p-3.5 rounded-2xl border border-slate-700/80 flex items-center justify-between gap-2"
+                  >
                     <div className="min-w-0">
-                      <span className="text-[10px] font-bold text-blue-700">{t.tarefa} • {t.modulo}</span>
-                      <h4 className="font-bold text-xs text-slate-900 truncate">{t.descricao}</h4>
-                      <span className="text-[11px] text-slate-500">Avanço atual: <strong>{t.pct}%</strong></span>
+                      <span className="text-[10px] font-bold text-sky-400">
+                        {t.tarefa} • {t.modulo}
+                      </span>
+                      <h4 className="font-bold text-xs text-white truncate">{t.descricao}</h4>
+                      <span className="text-[11px] text-slate-400">
+                        Avanço atual: <strong className="text-slate-200">{t.pct}%</strong>
+                      </span>
                     </div>
                     <button
                       onClick={() => {
@@ -2757,7 +2953,7 @@ export default function App() {
                         setReworkTask(t);
                         setReworkPct(Math.max(0, (Number(t.pct) || 100) - 20));
                       }}
-                      className="px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 text-xs font-extrabold shrink-0"
+                      className="px-3 py-2 rounded-xl bg-red-950/70 text-red-300 border border-red-500/40 hover:bg-red-900/70 text-xs font-extrabold shrink-0"
                     >
                       Reabrir
                     </button>
@@ -2767,37 +2963,42 @@ export default function App() {
           </div>
         )}
 
+        {/* ===================================================================== */}
+        {/* ABA 5: EQUIPES & INSTALAR APP                                         */}
+        {/* ===================================================================== */}
         {activeTab === 'app' && (
-          <div className="space-y-3">
-            <div className="bg-slate-900 text-white p-4 rounded-2xl shadow-md space-y-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400">Aplicativo Offline no Celular</span>
-              <h2 className="text-base font-extrabold">Instalar Mecânica Azulão na Tela Inicial</h2>
+          <div className="space-y-4">
+            <div className="bg-[#1a1f26] text-white p-5 rounded-2xl border border-slate-700/80 shadow-md space-y-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                Aplicativo Offline no Celular
+              </span>
+              <h2 className="text-base font-extrabold">Instalar Controle Mecânica na Tela Inicial</h2>
               <p className="text-xs text-slate-300 leading-relaxed">
                 Abra o link uma vez no Wi-Fi/4G para carregar todas as atividades da Caldeira e instale como aplicativo:
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
-                <div className="bg-slate-800 p-3 rounded-xl border border-slate-700 text-xs space-y-1">
-                  <div className="font-extrabold text-blue-400">📱 Android (Chrome)</div>
+                <div className="bg-[#111418] p-3.5 rounded-xl border border-slate-700 text-xs space-y-1">
+                  <div className="font-extrabold text-sky-400">Android (Chrome)</div>
                   <p className="text-slate-300">1. Toque nos <strong>3 pontinhos (⋮)</strong> no canto superior direito.</p>
                   <p className="text-slate-300">2. Toque em <strong>"Adicionar à tela inicial"</strong> ou <strong>"Instalar aplicativo"</strong>.</p>
                 </div>
-                <div className="bg-slate-800 p-3 rounded-xl border border-slate-700 text-xs space-y-1">
-                  <div className="font-extrabold text-blue-400">🍎 iPhone (Safari)</div>
+                <div className="bg-[#111418] p-3.5 rounded-xl border border-slate-700 text-xs space-y-1">
+                  <div className="font-extrabold text-sky-400">iPhone (Safari)</div>
                   <p className="text-slate-300">1. Toque no ícone <strong>Compartilhar</strong> (quadrado com seta).</p>
                   <p className="text-slate-300">2. Selecione <strong>"Adicionar à Tela de Início"</strong>.</p>
                 </div>
               </div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-              <h3 className="font-extrabold text-sm text-slate-900">Equipes / Encarregados de Mecânica</h3>
+            <div className="bg-[#1a1f26] p-5 rounded-2xl border border-slate-700/80 shadow-sm space-y-3">
+              <h3 className="font-extrabold text-sm text-white">Equipes / Encarregados de Mecânica</h3>
               <div className="flex gap-2">
                 <input
                   type="text"
                   placeholder="Ex.: Encarregado 05 — Carlos (Módulo 1)"
                   value={novaEquipeNome}
                   onChange={(e) => setNovaEquipeNome(e.target.value)}
-                  className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"
+                  className="flex-1 bg-[#111418] border border-slate-600 rounded-xl px-3 py-2 text-xs text-white"
                 />
                 <button
                   onClick={() => {
@@ -2808,16 +3009,19 @@ export default function App() {
                     setNovaEquipeNome('');
                     showToast('Equipe adicionada!');
                   }}
-                  className="bg-slate-900 text-blue-400 font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-1"
+                  className="bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-1"
                 >
                   <Plus className="w-4 h-4" /> Adicionar
                 </button>
               </div>
               <div className="space-y-1.5">
                 {equipesList.map((eq, idx) => (
-                  <div key={idx} className="text-xs bg-slate-50 px-3 py-2 rounded-lg border border-slate-200 flex items-center justify-between">
-                    <span className="font-semibold text-slate-700">{eq}</span>
-                    <span className="text-[10px] text-emerald-600 font-bold">Ativa</span>
+                  <div
+                    key={idx}
+                    className="text-xs bg-[#111418] px-3.5 py-2.5 rounded-xl border border-slate-700 flex items-center justify-between"
+                  >
+                    <span className="font-semibold text-slate-200">{eq}</span>
+                    <span className="text-[10px] text-sky-400 font-bold">Ativa</span>
                   </div>
                 ))}
               </div>
@@ -2826,36 +3030,39 @@ export default function App() {
         )}
       </main>
 
+      {/* ======================================================================= */}
+      {/* MODAL DE APONTAMENTO DE AVANÇO (CINZA RAL + PRATA METÁLICO + AZUL AÇO)  */}
+      {/* ======================================================================= */}
       {selectedTask && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 overflow-y-auto">
-          <div className="bg-white w-full max-w-md rounded-2xl p-4 sm:p-5 shadow-2xl border border-slate-200 space-y-3.5 my-auto">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 overflow-y-auto">
+          <div className="bg-[#1a1f26] w-full max-w-md rounded-2xl p-4 sm:p-5 shadow-2xl border border-slate-600 space-y-3.5 my-auto">
             <div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-blue-100 text-blue-800">
+                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-500/40">
                   {selectedTask.tarefa} • {selectedTask.modulo}
                 </span>
-                <span className="text-xs font-bold text-slate-500">Atual: {selectedTask.pct}%</span>
+                <span className="text-xs font-bold text-slate-300">Atual: {selectedTask.pct}%</span>
               </div>
-              <h3 className="font-black text-sm text-slate-900 mt-1.5 leading-snug">{selectedTask.descricao}</h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <h3 className="font-black text-sm text-white mt-1.5 leading-snug">{selectedTask.descricao}</h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
                 Previsto: {selectedTask.inicio} a {selectedTask.termino}
               </p>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">Selecione o Avanço (%)</label>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">Selecione o Avanço (%)</label>
               <div className="grid grid-cols-5 gap-1.5">
                 {[0, 25, 50, 75, 100].map((v) => (
                   <button
                     key={v}
                     type="button"
                     onClick={() => setPctInput(v)}
-                    className={`py-2.5 rounded-xl text-xs font-black transition ${
+                    className={`py-2.5 rounded-xl text-xs font-black transition border ${
                       Number(pctInput) === v
                         ? v === 100
-                          ? 'bg-emerald-600 text-white shadow-md'
-                          : 'bg-slate-900 text-blue-400 shadow-md'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          ? 'bg-slate-200 text-slate-950 border-white shadow-md'
+                          : 'bg-sky-600 text-white border-sky-400 shadow-md'
+                        : 'bg-[#111418] text-slate-300 border-slate-700 hover:border-slate-500'
                     }`}
                   >
                     {v}%
@@ -2864,7 +3071,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+            <div className="flex items-center gap-2 bg-[#111418] p-3 rounded-xl border border-slate-700">
               <div className="flex items-center gap-1.5">
                 <input
                   type="number"
@@ -2873,45 +3080,45 @@ export default function App() {
                   step="1"
                   value={pctInput}
                   onChange={(e) => setPctInput(e.target.value)}
-                  className="w-20 bg-white border border-slate-300 rounded-xl px-2 py-2 text-base font-black text-center"
+                  className="w-20 bg-[#1a1f26] border border-slate-500 rounded-xl px-2 py-2 text-base font-black text-center text-white"
                 />
-                <span className="text-sm font-black text-slate-600">%</span>
+                <span className="text-sm font-black text-slate-300">%</span>
               </div>
 
               <button
                 type="button"
                 onClick={() => setPctInput(100)}
-                className="ml-auto px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1 shadow-xs"
+                className="ml-auto px-3 py-2.5 rounded-xl bg-slate-200 hover:bg-white text-slate-950 text-xs font-extrabold flex items-center gap-1 shadow-xs"
               >
-                <CheckCircle2 className="w-4 h-4" /> Marcar Concluído (100%)
+                <CheckCircle2 className="w-4 h-4 text-sky-700" /> Marcar Concluído (100%)
               </button>
             </div>
 
             {Number(pctInput) >= 100 && (
-              <div className="bg-emerald-50 border border-emerald-300 text-emerald-800 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <div className="bg-sky-950/70 border border-sky-400/50 text-sky-200 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0" />
                 <span>Esta atividade será marcada como CONCLUÍDA ao confirmar.</span>
               </div>
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Encarregado / Equipe</label>
+                <label className="block text-[11px] font-bold text-slate-300 mb-1">Encarregado / Equipe</label>
                 <input
                   type="text"
                   value={teamInput}
                   onChange={(e) => setTeamInput(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-semibold"
+                  className="w-full bg-[#111418] border border-slate-600 rounded-xl px-2.5 py-2 text-xs font-semibold text-white"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Observação (Opcional)</label>
+                <label className="block text-[11px] font-bold text-slate-300 mb-1">Observação (Opcional)</label>
                 <input
                   type="text"
                   placeholder="Ex.: Liberado para inspeção..."
                   value={obsInput}
                   onChange={(e) => setObsInput(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs"
+                  className="w-full bg-[#111418] border border-slate-600 rounded-xl px-2.5 py-2 text-xs text-white"
                 />
               </div>
             </div>
@@ -2920,17 +3127,17 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSelectedTask(null)}
-                className="flex-1 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs"
+                className="flex-1 py-3 rounded-xl bg-[#262d37] text-slate-300 font-bold text-xs"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={handleConfirmProgress}
-                className={`w-2/3 py-3 rounded-xl font-extrabold text-xs shadow-lg flex items-center justify-center gap-1.5 text-white ${
+                className={`w-2/3 py-3 rounded-xl font-extrabold text-xs shadow-lg flex items-center justify-center gap-1.5 ${
                   Number(pctInput) >= 100
-                    ? 'bg-emerald-600 hover:bg-emerald-500'
-                    : 'bg-blue-600 hover:bg-blue-500'
+                    ? 'bg-slate-200 hover:bg-white text-slate-950'
+                    : 'bg-sky-600 hover:bg-sky-500 text-white'
                 }`}
               >
                 <CheckCircle2 className="w-4 h-4" />
@@ -2941,37 +3148,42 @@ export default function App() {
         </div>
       )}
 
+      {/* MODAL DE REABERTURA */}
       {reworkTask && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4">
-          <div className="bg-white w-full max-w-md rounded-2xl p-5 shadow-2xl border border-red-200 space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4">
+          <div className="bg-[#1a1f26] w-full max-w-md rounded-2xl p-5 shadow-2xl border border-red-500/40 space-y-4">
             <div>
-              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-red-100 text-red-700">
+              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-red-950 text-red-300 border border-red-500/40">
                 Reabertura de Atividade
               </span>
-              <h3 className="font-black text-sm text-slate-900 mt-1">{reworkTask.tarefa} • {reworkTask.descricao}</h3>
-              <p className="text-xs text-slate-500 mt-0.5">Avanço anterior: <strong>{reworkTask.pct}%</strong></p>
+              <h3 className="font-black text-sm text-white mt-1">
+                {reworkTask.tarefa} • {reworkTask.descricao}
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Avanço anterior: <strong className="text-slate-200">{reworkTask.pct}%</strong>
+              </p>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Novo Percentual (%)</label>
+              <label className="block text-xs font-bold text-slate-300 mb-1">Novo Percentual (%)</label>
               <input
                 type="number"
                 min="0"
                 max="99"
                 value={reworkPct}
                 onChange={(e) => setReworkPct(e.target.value)}
-                className="w-28 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-base font-black text-center"
+                className="w-28 bg-[#111418] border border-slate-600 rounded-xl px-3 py-2 text-base font-black text-center text-white"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Motivo da Reabertura *</label>
+              <label className="block text-xs font-bold text-slate-300 mb-1">Motivo da Reabertura *</label>
               <input
                 type="text"
                 placeholder="Ex.: Pendência de solda / ajuste solicitado na inspeção..."
                 value={reworkReason}
                 onChange={(e) => setReworkReason(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"
+                className="w-full bg-[#111418] border border-slate-600 rounded-xl px-3 py-2 text-xs text-white"
               />
             </div>
 
@@ -2979,14 +3191,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setReworkTask(null)}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs"
+                className="flex-1 py-2.5 rounded-xl bg-[#262d37] text-slate-300 font-bold text-xs"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={handleConfirmRework}
-                className="flex-1 py-2.5 rounded-xl bg-red-600 text-white font-extrabold text-xs"
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-extrabold text-xs"
               >
                 Confirmar Reabertura
               </button>
@@ -2995,7 +3207,8 @@ export default function App() {
         </div>
       )}
 
-      <nav className="fixed bottom-0 inset-x-0 bg-slate-900 text-slate-400 border-t border-slate-800 z-30">
+      {/* NAVEGAÇÃO INFERIOR MOBILE */}
+      <nav className="fixed bottom-0 inset-x-0 bg-[#1a1f26] text-slate-400 border-t border-slate-700/80 z-30 sm:hidden">
         <div className="max-w-5xl mx-auto grid grid-cols-5">
           {[
             { id: 'campo', label: 'Atividades', icon: Wrench },
@@ -3011,7 +3224,7 @@ export default function App() {
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={`py-2.5 flex flex-col items-center justify-center gap-1 transition ${
-                  active ? 'text-blue-400 bg-slate-800/70' : 'hover:text-slate-200'
+                  active ? 'text-sky-400 bg-slate-800/80' : 'hover:text-slate-200'
                 }`}
               >
                 <Icon className="w-5 h-5" />
