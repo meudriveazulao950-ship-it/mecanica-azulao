@@ -2383,26 +2383,26 @@ export default function App() {
         </div>
       )}
 
-      {/* BANNER DE ATIVIDADE CONCLUÍDA 100% (PALETA PRATA / AZUL AÇO) */}
+      {/* BANNER DE ATIVIDADE CONCLUÍDA 100% (DESTAQUE VERDE ESMERALDA) */}
       {completedBanner && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#1a1f26] max-w-sm w-full rounded-3xl p-6 text-center shadow-2xl border-2 border-sky-400 space-y-4">
-            <div className="w-16 h-16 rounded-full bg-sky-950 border border-sky-400/50 text-sky-300 flex items-center justify-center mx-auto">
+          <div className="bg-[#1a1f26] max-w-sm w-full rounded-3xl p-6 text-center shadow-2xl border-2 border-emerald-500 space-y-4">
+            <div className="w-16 h-16 rounded-full bg-emerald-950 border border-emerald-400/60 text-emerald-400 flex items-center justify-center mx-auto">
               <Award className="w-9 h-9" />
             </div>
             <div>
-              <span className="inline-block text-xs font-black uppercase tracking-wider bg-sky-600 text-white px-3 py-1 rounded-full">
-                ATIVIDADE CONCLUÍDA (100%)
+              <span className="inline-block text-xs font-black uppercase tracking-wider bg-emerald-600 text-white px-3 py-1 rounded-full">
+                ✔ ATIVIDADE CONCLUÍDA (100%)
               </span>
               <h3 className="font-black text-base text-white mt-3">
                 {completedBanner.tarefa} • {completedBanner.modulo}
               </h3>
               <p className="text-xs text-slate-300 mt-1 leading-relaxed">{completedBanner.descricao}</p>
-              <p className="text-[11px] text-sky-300 font-bold mt-2">Finalizada por: {completedBanner.usuario}</p>
+              <p className="text-[11px] text-emerald-400 font-bold mt-2">Finalizada por: {completedBanner.usuario}</p>
             </div>
             <button
               onClick={() => setCompletedBanner(null)}
-              className="w-full py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-sm shadow-md"
+              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm shadow-md"
             >
               Continuar Apontamentos
             </button>
@@ -2486,20 +2486,31 @@ export default function App() {
 
               <div className="flex items-center justify-between px-1 text-xs text-slate-400 font-medium">
                 <span>Mostrando {filteredTasks.length} atividade(s)</span>
-                <span className="text-sky-300 font-bold">{kpis.concluidas} concluída(s)</span>
+                <span className="text-emerald-400 font-bold">{kpis.concluidas} concluída(s)</span>
               </div>
 
               <div className="space-y-2.5">
                 {filteredTasks.map((task) => {
                   const p = Number(task.pct) || 0;
                   const isDone = p >= 100;
+                  const discUpper = String(task.disciplina || '').toUpperCase();
+                  const discBadgeClass = task.terceirizada || discUpper.includes('JK')
+                    ? 'bg-orange-500/20 text-orange-300 border border-orange-500/40'
+                    : discUpper.includes('ISOLAMENTO')
+                    ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                    : discUpper.includes('ELÉTRICA') || discUpper.includes('ELETRICA')
+                    ? 'bg-yellow-300/20 text-yellow-200 border border-yellow-300/40'
+                    : discUpper.includes('TUBULAÇÃO') || discUpper.includes('TUBULACAO')
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                    : 'bg-white text-slate-950 border border-white';
+
                   return (
                     <div
                       key={task.id}
                       onClick={() => openTaskModal(task)}
                       className={`bg-[#1a1f26] rounded-2xl p-4 shadow-sm border transition cursor-pointer active:scale-[0.99] ${
                         isDone
-                          ? 'border-slate-300/70 bg-[#1f2630]'
+                          ? 'border-emerald-500/60 bg-emerald-950/15'
                           : p > 0
                           ? 'border-sky-500/60'
                           : 'border-slate-700/80 hover:border-slate-500'
@@ -2512,34 +2523,26 @@ export default function App() {
                               {task.tarefa}
                             </span>
                             {task.area === 'INTERNO' && (
-                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-500/40">
+                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/40">
                                 INTERNO • 08/01
                               </span>
                             )}
-                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-600">
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/40">
                               {task.modulo}
                             </span>
-                            <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                                task.terceirizada
-                                  ? 'bg-slate-700 text-slate-100 border border-slate-500'
-                                  : String(task.disciplina).includes('ISOLAMENTO')
-                                  ? 'bg-slate-800 text-sky-300 border border-sky-500/30'
-                                  : 'bg-[#111418] text-slate-300 border border-slate-700'
-                              }`}
-                            >
+                            <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded ${discBadgeClass}`}>
                               {task.disciplina}
                             </span>
                             {isDone ? (
-                              <span className="text-[10px] font-black px-2 py-0.5 rounded bg-slate-200 text-slate-950 flex items-center gap-1">
-                                <CheckCircle2 className="w-3 h-3 text-sky-700" /> CONCLUÍDO
+                              <span className="text-[10px] font-black px-2 py-0.5 rounded bg-emerald-600 text-white flex items-center gap-1 shadow-xs">
+                                <CheckCircle2 className="w-3 h-3" /> CONCLUÍDO
                               </span>
                             ) : task.regime && String(task.regime).startsWith('PARALELA') ? (
-                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-sky-950/80 text-sky-300 border border-sky-500/30">
+                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-teal-500/20 text-teal-300 border border-teal-400/40">
                                 {task.regime}
                               </span>
                             ) : (
-                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-slate-700 text-slate-200">
+                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-blue-600 text-white">
                                 SEQUENCIAL
                               </span>
                             )}
@@ -2570,7 +2573,7 @@ export default function App() {
                           <span
                             className={`inline-block text-sm font-black px-3 py-1 rounded-xl ${
                               isDone
-                                ? 'bg-slate-200 text-slate-950'
+                                ? 'bg-emerald-600 text-white'
                                 : p > 0
                                 ? 'bg-sky-600 text-white'
                                 : 'bg-[#111418] text-slate-300 border border-slate-700'
@@ -2586,7 +2589,7 @@ export default function App() {
 
                       <div className="w-full h-2 bg-[#111418] rounded-full overflow-hidden mt-3">
                         <div
-                          className={`h-full transition-all ${isDone ? 'bg-slate-200' : 'bg-sky-500'}`}
+                          className={`h-full transition-all ${isDone ? 'bg-emerald-500' : 'bg-sky-500'}`}
                           style={{ width: `${Math.min(100, p)}%` }}
                         />
                       </div>
@@ -2646,7 +2649,7 @@ export default function App() {
                         <span
                           className={`text-[10px] font-extrabold px-2 py-0.5 rounded ${
                             log.type === 'CONCLUÍDO'
-                              ? 'bg-slate-200 text-slate-950'
+                              ? 'bg-emerald-600 text-white'
                               : log.type === 'REABERTURA'
                               ? 'bg-red-950 text-red-300 border border-red-500/40'
                               : 'bg-sky-950 text-sky-300 border border-sky-500/40'
@@ -2690,7 +2693,7 @@ export default function App() {
 
               <div className="bg-[#1a1f26] p-4 rounded-2xl border border-slate-700/80 shadow-sm">
                 <span className="text-[11px] font-bold uppercase text-slate-400">Concluídas (100%)</span>
-                <p className="text-2xl font-black text-sky-300 mt-1">{kpis.concluidas}</p>
+                <p className="text-2xl font-black text-emerald-400 mt-1">{kpis.concluidas}</p>
                 <span className="text-xs font-bold text-slate-300 block mt-1">
                   {kpis.total > 0 ? ((kpis.concluidas / kpis.total) * 100).toFixed(1) : 0}% das atividades
                 </span>
@@ -3060,7 +3063,7 @@ export default function App() {
                     className={`py-2.5 rounded-xl text-xs font-black transition border ${
                       Number(pctInput) === v
                         ? v === 100
-                          ? 'bg-slate-200 text-slate-950 border-white shadow-md'
+                          ? 'bg-emerald-600 text-white border-emerald-400 shadow-md'
                           : 'bg-sky-600 text-white border-sky-400 shadow-md'
                         : 'bg-[#111418] text-slate-300 border-slate-700 hover:border-slate-500'
                     }`}
@@ -3088,9 +3091,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setPctInput(100)}
-                className="ml-auto px-3 py-2.5 rounded-xl bg-slate-200 hover:bg-white text-slate-950 text-xs font-extrabold flex items-center gap-1 shadow-xs"
+                className="ml-auto px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1 shadow-xs"
               >
-                <CheckCircle2 className="w-4 h-4 text-sky-700" /> Marcar Concluído (100%)
+                <CheckCircle2 className="w-4 h-4" /> Marcar Concluído (100%)
               </button>
             </div>
 
@@ -3136,7 +3139,7 @@ export default function App() {
                 onClick={handleConfirmProgress}
                 className={`w-2/3 py-3 rounded-xl font-extrabold text-xs shadow-lg flex items-center justify-center gap-1.5 ${
                   Number(pctInput) >= 100
-                    ? 'bg-slate-200 hover:bg-white text-slate-950'
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                     : 'bg-sky-600 hover:bg-sky-500 text-white'
                 }`}
               >
